@@ -52,11 +52,14 @@ export function decodeCursor(raw: string): EventCursor | null {
 
 const MAX_LISTED_SOURCES = 100;
 
-/** Events changed after the cursor, oldest change first, so paging forward never skips a row. */
+/**
+ * Events changed after the cursor, oldest change first, so paging forward never skips a row. An event
+ * that became part of another comes once more, not relevant, with `merged_into` saying which.
+ */
 export async function changedEvents(db: Db, after: EventCursor, limit: number): Promise<{ events: Row[]; next: EventCursor }> {
   const r = await db.query(
     `SELECT to_char(ea.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at,
-            e.id, e.title, e.summary, e.first_seen, e.last_seen, ea.updated_at,
+            e.id, e.merged_into, e.title, e.title_original, e.summary, e.first_seen, e.last_seen, ea.updated_at,
             e.severity, e.severity_conf, e.relevant, e.relevance_conf, e.category, e.place, e.country, e.lat, e.lon, e.geo_precision,
             e.facts, e.source_count, e.article_count, e.triaged_at, e.pinned, ${sourcesOf(String(MAX_LISTED_SOURCES))}
      FROM event_activity ea JOIN events e ON e.id = ea.event_id
@@ -67,7 +70,7 @@ export async function changedEvents(db: Db, after: EventCursor, limit: number): 
   );
   const last = r.rows.at(-1);
   return {
-    events: r.rows.map(({ cursor_at: _, ...row }) => withId(row)),
+    events: r.rows.map(({ cursor_at: _, ...row }) => ({ ...withId(row), merged_into: row.merged_into && Number(row.merged_into) })),
     next: last ? { at: last.cursor_at, id: Number(last.id) } : after,
   };
 }

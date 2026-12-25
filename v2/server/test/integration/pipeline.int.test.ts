@@ -180,7 +180,8 @@ describe.skipIf(!HAVE_DB)('ingest and clustering against ParadeDB', () => {
     expect(await setPinned(db, Number(blast.id), false)).toBe(true);
     expect(await row('Warehouse on fire')).toMatchObject({ pinned: false });
     const changes = await changedEvents(db, { at: new Date(Date.now() - H).toISOString(), id: 0 }, 1000);
-    expect(changes.events.find((e) => e.id === Number(blast.id))).toMatchObject({ relevant: false });
+    expect(changes.events.find((e) => e.id === Number(blast.id))).toMatchObject({ relevant: false, merged_into: Number(fire.id) });
+    expect(changes.events.find((e) => e.id === Number(fire.id))).toMatchObject({ relevant: true, merged_into: null, title_original: null });
     expect((await EventIndex.load(db, PARAMS)).size).toBe(index.size);
     await db.query('DELETE FROM events WHERE id = $1', [fire.id]); // the merged ones go with it
     index.drop(Number(fire.id));
