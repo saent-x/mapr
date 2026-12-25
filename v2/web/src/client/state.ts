@@ -123,9 +123,11 @@ async function load() {
 let socket: WebSocket | null = null;
 let wait = 1000;
 let onAlert: (m: Extract<LiveMessage, { type: 'alert' }>['alert']) => void = () => {};
+let onRemoved: (ids: number[]) => void = () => {};
 let onSignedOut = () => {};
-export const onLive = (h: { alert: typeof onAlert; signedOut: typeof onSignedOut }) => {
+export const onLive = (h: { alert: typeof onAlert; removed: typeof onRemoved; signedOut: typeof onSignedOut }) => {
   onAlert = h.alert;
+  onRemoved = h.removed;
   onSignedOut = h.signedOut;
 };
 
@@ -159,12 +161,12 @@ function connect() {
       seq = msg.seq;
       recentLive = [...recentLive.slice(-49), msg];
       apply(msg.upsert, msg.remove, true);
+      if (msg.remove.length) onRemoved(msg.remove);
     } else if (msg.type === 'reload') {
       // the hub may count from the start again, so what came before cannot be compared
       recentLive = [];
       void load();
-    }
-    else if (msg.type === 'alert') onAlert(msg.alert);
+    } else if (msg.type === 'alert') onAlert(msg.alert);
   };
   ws.onclose = (e) => {
     clearInterval(ping);

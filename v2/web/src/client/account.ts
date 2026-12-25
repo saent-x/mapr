@@ -283,11 +283,21 @@ async function match(events: DeskEvent[], before: ReadonlyMap<number, DeskEvent>
   add.slice(0, 3).forEach(tell);
 }
 onChange((events, before) => void match(events, before));
+let rereading: ReturnType<typeof setTimeout> | undefined;
 onLive({
   alert: (a) => {
     if (!me.value) return;
     myAlerts.value = [a, ...myAlerts.value.filter((x) => x.id !== a.id)];
     tell(a);
+  },
+  removed: (ids) => {
+    if (!me.value || !mySaved.value.some((s) => ids.includes(s.event.id))) return;
+    // when events merge, the server joins their saves and notes just after the desk hears of it
+    clearTimeout(rereading);
+    rereading = setTimeout(async () => {
+      const now = await api.get<{ saved: SavedEvent[] }>('/api/saved').catch(() => null);
+      if (now && me.value) mySaved.value = now.saved;
+    }, 2000);
   },
   signedOut: () => {
     if (!me.value) return;
