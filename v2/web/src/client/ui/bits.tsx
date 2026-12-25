@@ -5,13 +5,13 @@ import { num, plural, when } from '../format';
 import { placeName } from '../geo';
 import { SEVERITIES } from '../query';
 import { mapPath, route } from '../router';
-import { arrived, now, pointed, toasts } from '../state';
+import { arrived, fromCited, now, pointed, toasts } from '../state';
 
 const SEV_CLASS = ['none', 'low', 'elevated', 'high', 'critical'] as const;
 
 export const Severity = ({ level }: { level: number | null }) => <span class={`m-sev is-${SEV_CLASS[level ?? 0]}`}>{SEVERITIES[level ?? 0]}</span>;
 
-export const whereIs = (e: DeskEvent | Cited) => ('lat' in e ? placeName(e) : placeName({ ...e, geo_precision: 'city', regions: [], lat: null, lon: null } as unknown as DeskEvent));
+export const whereIs = (e: DeskEvent | Cited) => placeName('regions' in e ? e : fromCited(e));
 
 export const eventHref = (id: number) => mapPath(id, route.value.page === 'map' ? route.value.q : '');
 

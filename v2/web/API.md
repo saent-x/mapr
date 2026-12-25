@@ -10,7 +10,7 @@ Two layers. The desk talks to the Worker on `mapr.stbrn.studio` (part B). The Wo
 | --- | --- | --- |
 | `DeskEvent` | Lists, live messages, search | What the map draws. `regions` lists the countries its outlets report from. |
 | `MaprEvent` | One event in full | `DeskEvent` plus `facts`, `sources`, `pinned` and `triaged_at` |
-| `Cited` | Answers, briefs, reports | A short copy with up to three sources. It is stored with the text, so it outlives the event. |
+| `Cited` | Answers, briefs, reports | A short copy with up to three sources and its point on the map. It is stored with the text, so it outlives the event. |
 
 `title` is the English headline, a few minutes after an event appears. Until then it is the outlet's own. `title_original` is the outlet's own when the two differ. An event is sent again when its headline, summary or place arrives.
 

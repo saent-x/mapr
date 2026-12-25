@@ -52,24 +52,32 @@ export async function loadMe() {
     const r = await api.get<MeResponse>('/api/me');
     usage.value = r.usage;
     passkeys.value = r.passkeys ?? [];
+    if (r.user && strays()) await moveIn();
+    const left = strays();
     if (r.user) await pull();
     me.value = r.user;
     accounts.value = 'ready';
+    if (!r.user || strays() <= left) return;
+    // watched or saved here while the lists were on their way
+    await moveIn();
+    await pull();
   } catch {
     if (accounts.value === 'loading') accounts.value = 'off';
   }
 }
 
-/** Hand what this browser kept to the account, once. */
+const strays = () => localWatches.value.length + localSaved.value.length;
+/** Hand what this browser kept to the account: at sign-in, and when something was kept before the page knew who is here. */
 async function moveIn() {
   const [w, s] = [localWatches.value, localSaved.value];
   await Promise.allSettled([
     ...w.map(({ id: _i, created_at: _c, last_match_at: _l, ...input }) => api.post('/api/watches', input)),
     ...s.map((x) => api.put(`/api/saved/${x.event.id}`, x.note ? { note: x.note } : undefined)),
   ]).then((done) => {
-    // keep what did not arrive
-    localWatches.value = w.filter((_, i) => done[i]!.status === 'rejected');
-    localSaved.value = s.filter((_, i) => done[w.length + i]!.status === 'rejected');
+    // keep what did not arrive, and what was added meanwhile
+    const moved = new Set<Watch | SavedEvent>([...w, ...s].filter((_, i) => done[i]!.status === 'fulfilled'));
+    localWatches.value = localWatches.value.filter((x) => !moved.has(x));
+    localSaved.value = localSaved.value.filter((x) => !moved.has(x));
   });
   localAlerts.value = [];
 }
@@ -79,9 +87,8 @@ export const canPasskey = typeof PublicKeyCredential !== 'undefined' && 'parseCr
 /** The one-time code from sign-up or recovery, shown until dismissed. */
 export const recoveryCode = signal<string | null>(null);
 
-async function entered(user: User, code?: string) {
+async function entered(code?: string) {
   recoveryCode.value = code ?? null;
-  if (user) await moveIn();
   await loadMe();
   reconnect();
 }
@@ -95,7 +102,7 @@ export async function register(name: string): Promise<string | null> {
     const credential = await navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(opts) });
     const r = await api.post<{ user: User; recovery_code?: string }>('/api/auth/register/verify', { credential: (credential as PublicKeyCredential).toJSON() });
     if (adding) await loadMe();
-    else await entered(r.user, r.recovery_code);
+    else await entered(r.recovery_code);
     return null;
   } catch (e) {
     return cancelled(e) ? null : e instanceof Error ? e.message : 'Sign-up failed';
@@ -105,8 +112,8 @@ export async function signIn(): Promise<string | null> {
   try {
     const opts = await api.post<PublicKeyCredentialRequestOptionsJSON>('/api/auth/login/options');
     const credential = await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(opts) });
-    const r = await api.post<{ user: User }>('/api/auth/login/verify', { credential: (credential as PublicKeyCredential).toJSON() });
-    await entered(r.user);
+    await api.post('/api/auth/login/verify', { credential: (credential as PublicKeyCredential).toJSON() });
+    await entered();
     return null;
   } catch (e) {
     return cancelled(e) ? null : e instanceof Error ? e.message : 'Sign-in failed';
@@ -115,7 +122,7 @@ export async function signIn(): Promise<string | null> {
 export async function recover(code: string): Promise<string | null> {
   try {
     const r = await api.post<{ user: User; recovery_code: string }>('/api/auth/recover', { code });
-    await entered(r.user, r.recovery_code);
+    await entered(r.recovery_code);
     return null;
   } catch (e) {
     return e instanceof Error ? e.message : 'That code did not work';

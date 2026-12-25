@@ -302,7 +302,9 @@ export class Renderer {
     l.f('uInstanced', 1);
     l.f('uAlt', f.alt);
     l.f('uGrow', 1);
+    l.f('uPolar', c.flat);
     if (f.arcs) this.arcs.draw();
+    l.f('uPolar', 0);
     l.f('uGrow', f.grow);
     if (f.events) this.stems.draw();
 
