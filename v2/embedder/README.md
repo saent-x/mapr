@@ -3,7 +3,7 @@
 This folder holds two things:
 
 - the embedding service the ingestor calls: one FastAPI process with a sentence-transformers model on CPU;
-- a bake-off that picks the model for it: `bakeoff/`, labelled data built from the legacy `data/mapr.db`.
+- a bake-off that picks the model for it: `bakeoff/`, labelled data built from the old app's `data/mapr.db`, which is now only in git history.
 
 ```
 POST /embed  {"texts": ["...", ...], "input_type": "document" | "query"}   # input_type optional, default "document"
@@ -33,7 +33,7 @@ The trade-off is that TEI may be faster or use less RAM for some models. If the 
 | `mapr_embedder/server.py` | FastAPI app, micro-batcher, env config |
 | `Dockerfile`, `compose.embedder.yml` | image (Python 3.12, CPU torch) and service on `127.0.0.1:8788`, `restart: unless-stopped` |
 | `requirements*.txt` | pinned: `requirements.in` (top level), `requirements.txt` (full set), `requirements-torch-cpu.txt`, `requirements-dev.txt` |
-| `bakeoff/build_dataset.py` | builds `dataset.jsonl`, `queries.jsonl`, `dataset_stats.json` from `data/mapr.db` (opened read-only) |
+| `bakeoff/build_dataset.py` | builds `dataset.jsonl`, `queries.jsonl`, `dataset_stats.json` from the old app's `mapr.db` (opened read-only) |
 | `bakeoff/curated_groups.json` | hand-reviewed same-event groups (see Dataset) |
 | `bakeoff/run.py`, `bakeoff/metrics.py` | the bake-off and its metrics |
 | `tests/` | pytest: metrics, dataset builder, dims logic, service (fake encoder), bake-off scoring and resume |
@@ -96,7 +96,7 @@ OMP_NUM_THREADS=12 /data/mapr/venvs/embedder/bin/python -m bakeoff.run --cache-d
 
 ## Dataset
 
-Build it with `python3 -m bakeoff.build_dataset`. This is deterministic and already done; the outputs are committed.
+Build it with `git show 4045e4e:data/mapr.db > /tmp/mapr.db`, then `python3 -m bakeoff.build_dataset --db /tmp/mapr.db`. This is deterministic and already done; the outputs are committed.
 
 **Where the labels come from:** the legacy `events` and `event_articles` tables in `data/mapr.db` are **empty**. The only event labels are in `metadata['snapshot']`: 1,493 events with their `supportingArticles` (1,545 articles). The `articles` table holds 2,302 rows, 1,215 of which are not in the snapshot and have no label.
 

@@ -1,38 +1,44 @@
-# MAPR — tactical OSINT command console
+# mapr
 
-Live global-event intelligence: a Rust worker ingests real news feeds, enriches
-(geocode / severity / NER / correlation) and embeds them, writing into a
-self-hosted **Convex** backend that serves a lean React console with a bespoke
-**MapLibre GL** 3D map and a grounded RAG assistant — all self-hostable from one
-`docker compose`.
+A live OSINT watch desk by stbrn studio. It reads about 380 news feeds, groups the reports into events, places each event, and shows them on a globe or flat map that you can question.
 
-## Layout (monorepo)
-| Dir | What |
-| --- | --- |
-| `convex/` | Serving/RAG/auth/realtime backend — self-hosted Convex (TS functions). Schema, queries/mutations/actions, Stripe `http.ts`, crons, Convex Auth. |
-| `ingestor/` | Rust worker: fetch (GDELT/RSS/HTML, SSRF-safe) → dedup → geocode → severity → NER → correlate → embed (Ollama bge-m3) → idempotent `ingestBatch`. |
-| `web/` | React 19 + Vite + `convex/react`. MapLibre GL map (flat + globe), bottom-center composer (deterministic filter + grounded RAG), region/trends/entities/intel/workspace/admin. |
-| `migration/` | One-shot legacy → Convex backfill (re-embed) + Stripe relink. Reads `data/`. |
-| `deploy/` | One-command self-host bundle: `docker compose up -d` → Convex + Ollama + ingestor + web + tunnel + bootstrap. See `deploy/README.md`. |
-| `design-ref/` | Design + contract reference (tokens, parity checklist, Convex contract, Phase-0 verification). |
-| `data/` | Legacy SQLite — the migration's historical-backfill source (only needed for the one-shot cutover; otherwise the live ingestor populates everything). |
+Live at [mapr.stbrn.studio](https://mapr.stbrn.studio).
 
-## Quick start (production, single box)
+## What is where
+
+| Path | What it is | Runs on |
+| --- | --- | --- |
+| [`v2/web`](v2/web) | Cloudflare Worker and the desk page | Cloudflare |
+| [`v2/server`](v2/server) | Reads feeds, builds events, runs the job queue, serves the API (TypeScript) | Our server |
+| [`v2/embedder`](v2/embedder) | Embeddings and place names (Python, CPU) | Our server |
+| [`v2/db/migrations`](v2/db/migrations) | Postgres schema | Our server |
+| [`v2/sources`](v2/sources) | The feed list | Loaded at deploy |
+| [`v2/deploy`](v2/deploy) | Compose file, tunnel route and deploy script | Our server |
+
+- [docs/architecture.md](docs/architecture.md): how the parts fit together, and why
+- [docs/operations.md](docs/operations.md): deploy, check and fix the live system
+- [PRODUCT.md](PRODUCT.md): who it is for and what it must hold to
+- [DESIGN.md](DESIGN.md): how the desk looks and reads
+
+## Set up
+
+You need Node 22, pnpm (`corepack enable`), Python 3.12, and Docker for the database tests.
+
+Run the desk with a page of its own on `localhost:8787`:
+
 ```sh
-cp deploy/.env.example deploy/.env   # fill secrets (see deploy/README.md)
-docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d
+cd v2/web
+pnpm install
+pnpm dev
 ```
-Ollama auto-pulls `bge-m3` + `qwen2.5:3b`, the bootstrap deploys the Convex
-functions + seeds real sources, and the ingestor begins populating live data.
 
-## Local development
-- Backend: `cd convex && bun install && bunx convex dev` (against a local
-  self-hosted Convex backend — see `deploy/PHASE0-VERIFICATION.md`).
-- Web: `cd web && bun install && bun run dev`.
-- Ingestor: `cd ingestor && cargo run -- --once` (needs `CONVEX_URL`, `OLLAMA_URL`, `MAPR_INGEST_KEY`).
+It starts with an empty map. To fill it, point it at an ingestor API as described in [`v2/web/README.md`](v2/web/README.md).
 
-## AI / data flow
-Rust ingestor → `ingestBatch` (Convex) → reactive feed. The composer parses
-intents deterministically (drives the map, no LLM) or routes free-form questions
-to a grounded, citation-enforced RAG action (bge-m3 retrieval + qwen2.5
-generation via Ollama). One Ollama instance serves both embeddings and generation.
+## Check a change
+
+```sh
+scripts/check.sh            # everything
+scripts/check.sh web        # one part: server, web, embedder or deploy
+```
+
+CI runs the same script on every pull request, one job per part.

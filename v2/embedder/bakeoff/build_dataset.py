@@ -16,7 +16,12 @@ the legacy title-similarity correlator, so they are silver labels, not gold:
 * unlabelled non-English articles from the `articles` table (not in the snapshot) are
   added as distractors so the multilingual models face non-English negatives.
 
-Usage:  python -m bakeoff.build_dataset --db /path/to/mapr.db --out-dir bakeoff
+The outputs are committed, so this only runs again to change the dataset. The SQLite file left
+the repository with the old app; get it from the last commit that had it:
+
+        git show 4045e4e:data/mapr.db > /tmp/mapr.db
+
+Usage:  python -m bakeoff.build_dataset --db /tmp/mapr.db --out-dir bakeoff
 """
 
 from __future__ import annotations
@@ -508,7 +513,7 @@ def load_db(db_path: str) -> tuple[list[dict], list[dict]]:
 def main(argv: list[str] | None = None) -> None:
     here = Path(__file__).resolve().parent
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--db", default=str(here.parents[2] / "data" / "mapr.db"))
+    ap.add_argument("--db", required=True, help="the old app's mapr.db (see above)")
     ap.add_argument("--out-dir", default=str(here))
     ap.add_argument("--target-total", type=int, default=1000)
     ap.add_argument("--seed", type=int, default=SEED)
