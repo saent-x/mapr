@@ -151,6 +151,12 @@ ROWS = [
     ("5180225", "Bethlehem", "Bethlehem", "Betlehem PA", 40.63, -75.37, "P", "PPL", "US", "", "PA", 74892),
     ("284315", "Bethlehem", "Bethlehem", "Belén,Betlemme", 31.7, 35.2, "P", "PPLA2", "PS", "", "WE", 29019),
     ("124", "Smalltown", "Smalltown", "Petite Ville,Kleinstadt", 11, 11, "P", "PPL", "FR", "", "11", 8000),
+    ("3903320", "Bolivia", "Bolivia", "", -17, -65, "A", "PCLI", "BO", "", "00", 11353142),
+    ("3903464", "Sorata", "Sorata", "Surat'a", -15.77, -68.65, "P", "PPL", "BO", "", "04", 2190),
+    ("281102", "An Nuşayrāt", "An Nusayrat", "Nuseirat,Nusayrat", 31.45, 34.39, "P", "PPL", "PS", "", "GZ", 36123),
+    ("4331987", "Louisiana", "Louisiana", "", 31, -92, "A", "ADM1", "US", "", "LA", 4515939),
+    ("4329283", "Jefferson Parish", "Jefferson Parish", "", 29.68, -90.1, "A", "ADM2", "US", "", "LA", 432552),
+    ("4392388", "Jefferson City", "Jefferson City", "Jefferson", 38.58, -92.17, "P", "PPLA", "US", "", "MO", 42595),
 ]
 
 
@@ -255,7 +261,7 @@ def test_hint_places_the_event_without_ner(gaz):
     assert from_hint(gaz, "Paris", "USA").country == "US"  # the country decides between namesakes
     assert from_hint(gaz, "Some village", "Ukraine").precision == "country"
     assert from_hint(gaz, "Red Sea", None).precision == "water"
-    assert from_hint(gaz, "Kharkhiv", "Ukraine").place == "Kharkiv"  # close enough inside the named country
+    assert from_hint(gaz, "Kharkhiv", "Ukraine").lat == from_hint(gaz, "Kharkiv", "Ukraine").lat  # close enough
     assert from_hint(gaz, None, "Gaza Strip").place == "Gaza Strip"
     assert from_hint(gaz, "Gaza Strip", "Israel").country == "PS"
     assert from_hint(gaz, "Taiwan", "China").country == "TW"  # a place with a country code of its own
@@ -269,6 +275,17 @@ def test_hint_places_the_event_without_ner(gaz):
     )
     assert [r["place"] for r in out] == ["Kharkiv", "Paris"]
     assert ner.calls == [["Paris talks"]]
+
+
+def test_small_places_need_their_country(gaz):
+    assert go(gaz, [("Sorata", "LOC", 3)]).country is None  # too many places share small towns' names
+    assert (from_hint(gaz, "Sorata", "Bolivia").lat, from_hint(gaz, "Sorata", "Bolivia").precision) == (-15.77, "city")
+    assert from_hint(gaz, "Nuseirat refugee camp", "Gaza").lat == 31.45
+    parish = from_hint(gaz, "Jefferson Parish", "United States")
+    assert (parish.lat, parish.precision) == (29.68, "region")
+    assert from_hint(gaz, "Jefferson", "United States").lat == 38.58
+    assert from_hint(gaz, "Jefferson, Louisiana", "United States").lat == 29.68  # the state decides
+    assert from_hint(gaz, "Some street", "Gaza Strip").place == "Gaza Strip"
 
 
 def test_country_only_uses_country_point(gaz):
@@ -400,7 +417,7 @@ def test_gazetteer_file_is_gzip_tsv(tmp_path):
     write(p, parse(dump_lines(ROWS[:1]), {}))
     with gzip.open(p, "rt") as f:
         line = f.readline().rstrip("\n").split("\t")
-    assert line[:3] == ["country", "UA", "00"] and "ukraina" in line[8].split("|") and line[9] == "4"
+    assert line[:3] == ["country", "UA", "00"] and line[8] == "4" and "ukraina" in line[9].split("|")
 
 
 def test_build_cli_refuses_a_tiny_dump(tmp_path):

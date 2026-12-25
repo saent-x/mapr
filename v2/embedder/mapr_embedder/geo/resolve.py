@@ -140,25 +140,40 @@ def _country_code(gaz: Gazetteer, name: str | None) -> str | None:
     return next((p.cc for k in variants(key) for p in lookup(gaz, k) if p.kind == "country"), None)
 
 
+def _named(gaz: Gazetteer, key: str, cc: str | None, states: set[tuple[str, str]]) -> list[Place]:
+    """Places this name can mean, given the country and perhaps the state it is in."""
+    if key in LANDMARKS:
+        return landmark(gaz, key)
+    for k in variants(key):
+        found = lookup(gaz, k)
+        if cc:
+            here, minor = [p for p in found if p.cc == cc], gaz.minor(k, cc)
+            abroad = [p for p in found if p.kind in ("country", "water") or not p.cc]  # Hong Kong in China
+            if not abroad and [p.kind for p in found] == ["region"]:  # Golan Heights in Syria
+                abroad = found
+            found = [p for p in here + minor if (p.cc, p.admin1) in states] or here or minor or abroad
+        else:  # only names that need no country
+            found = [p for p in found + gaz.minor(k, "") if p.kind in ("country", "water") or not p.cc]
+        if found:
+            return found
+    return gaz.close(key, cc) if cc else []
+
+
 def from_hint(gaz: Gazetteer, place: str | None, country: str | None) -> GeoResult | None:
     """The point for a place given in words by something that has read the reports: "Carrefour", "Haiti"."""
     cc = _country_code(gaz, country)
-    if not place and normalize(country or "") in TERRITORIES:
-        place = country
-    for part in [place, *place.split(",")] if place else []:
+    parts = [place, *place.split(",")] if place else []
+    # "Charleston, West Virginia": the state decides which one.
+    states = {(p.cc, p.admin1) for x in parts[2:] for p in lookup(gaz, normalize(x)) if p.kind == "admin1"}
+    if normalize(country or "") in TERRITORIES:
+        parts.append(country)
+    for part in parts:
         key = normalize(part)
-        in_cc = TERRITORIES.get(key, cc)
-        found = (
-            landmark(gaz, key) if key in LANDMARKS else next((c for k in variants(key) if (c := lookup(gaz, k))), [])
-        )
-        # Without a country, only names that need none.
-        cands = [p for p in found if p.kind == "water" or (p.cc == in_cc if in_cc else p.kind == "country" or not p.cc)]
-        if not cands and in_cc:  # Hong Kong in China, Greenland in Denmark; or another spelling
-            cands = [p for p in found if p.kind == "country"] or gaz.close(key, in_cc)
+        cands = _named(gaz, key, TERRITORIES.get(key, cc), states)
         if cands:
             p = max(cands, key=lambda p: base_score(p) + (NAME_BONUS if normalize(p.name) == key else 0))
-            # Provinces and regions often have an official or local name here; the writer knows the usual one.
-            name = p.name if p.kind in ("city", "country") else part.strip()
+            # The gazetteer has the official or local name (Janin, Al Hudaydah); the writer knows the usual one.
+            name = p.name if p.kind == "country" else part.strip()
             return GeoResult(name, p.cc or cc, p.lat, p.lon, p.kind, 0.9)
     c = gaz.country(cc) if cc else None
     return GeoResult(c.name, c.cc, c.lat, c.lon, "country", 0.9) if c else None
