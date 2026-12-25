@@ -1,11 +1,9 @@
-// pnpm seed: make the sources table match sources.json. The url identifies a feed; its polling state
+// Make the sources table match sources.json. The url identifies a feed; its polling state
 // (conditional GET, failures, pace) survives, and feeds no longer in the file are switched off.
 
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { loadConfig } from './config.js';
-import { createPool, withTx, type Db } from './db.js';
-import { log } from './log.js';
+import { withTx, type Db } from './db.js';
+import type { Logger } from './log.js';
 
 export interface SourceSpec {
   name: string;
@@ -61,22 +59,8 @@ export async function seedSources(db: Db, specs: SourceSpec[]): Promise<{ insert
   });
 }
 
-async function main() {
-  const cfg = loadConfig();
-  const file = process.argv[2] ?? cfg.sourcesFile;
+/** Runs at every start, before the first poll: a poll that is under way would still write for a feed that goes. */
+export async function seedFromFile(db: Db, file: string, log: Logger): Promise<void> {
   const specs = validateSources(JSON.parse(readFileSync(file, 'utf8')));
-  const db = createPool(cfg.databaseUrl, 2);
-  try {
-    const r = await seedSources(db, specs);
-    log.info('sources seeded', { file, total: specs.length, ...r });
-  } finally {
-    await db.end();
-  }
-}
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  main().catch((err) => {
-    log.error('seed failed', { err });
-    process.exit(1);
-  });
+  log.info('sources seeded', { total: specs.length, ...(await seedSources(db, specs)) });
 }

@@ -15,6 +15,7 @@ import { JobRunner, type JobHandler } from './jobs/runner.js';
 import { WRITE_MAX_AGE_HOURS, writeHandler } from './jobs/write.js';
 import { log, setLogLevel } from './log.js';
 import { setBlockedHosts } from './net/ssrf.js';
+import { seedFromFile } from './seed.js';
 import { ClefTriager } from './triage/clef.js';
 import { triageHandler } from './triage/jobs.js';
 import { Prior } from './triage/prior.js';
@@ -47,6 +48,7 @@ async function main() {
   const db = createPool(cfg.databaseUrl, 12);
   await db.query('SELECT 1');
   await applyMigrations(db, process.env.MIGRATIONS_DIR ?? path.resolve(process.cwd(), '../db/migrations'), log);
+  await seedFromFile(db, cfg.sourcesFile, log);
 
   const ac = new AbortController();
   const { signal } = ac;

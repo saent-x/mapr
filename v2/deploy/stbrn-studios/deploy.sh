@@ -63,9 +63,8 @@ if [ -n "$pending" ]; then
   docker compose exec -T backup bash /backup.sh once "before-$GIT_COMMIT"
 fi
 
-# --- Start: the ingestor applies the migrations, then the feed list is loaded
+# --- Start: the ingestor applies the migrations and the feed list before it polls
 docker compose up -d --remove-orphans --wait --wait-timeout 900
-docker compose exec -T ingestor node dist/seed.js
 docker image prune -f --filter label=studio.stbrn.mapr >/dev/null
 docker compose ps
 df -h / /data | sed 's/^/after: /'
