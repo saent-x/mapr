@@ -3,7 +3,7 @@ import type { Report } from '../../types';
 import { loadReport, removeReport, reports } from '../account';
 import { ApiFailure } from '../api';
 import { download, fileName, toMarkdown } from '../export';
-import { fullDate, ms, num, safeUrl, when } from '../format';
+import { fullDate, ms, plural, safeUrl, when } from '../format';
 import { go, mapPath, route } from '../router';
 import { CitedText, copy, Severity, whereIs } from '../ui/bits';
 import { IconButton } from '../ui/icons';
@@ -115,7 +115,7 @@ function ReportView({ id }: { id: string }) {
               </a>
               <span class="m-meta">
                 <Severity level={e.severity} />
-                <span>{[whereIs(e), `${num(e.source_count)} sources`, when(e.last_seen, 0)].filter(Boolean).join(' · ')}</span>
+                <span>{[whereIs(e), plural(e.source_count, 'source'), when(e.last_seen, 0)].filter(Boolean).join(' · ')}</span>
               </span>
               {e.sources.map((s) => (
                 <a key={s.url} class="m-cite" href={safeUrl(s.url)} target="_blank" rel="noopener noreferrer">

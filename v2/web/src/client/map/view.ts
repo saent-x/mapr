@@ -242,7 +242,9 @@ export class MapView {
     const w = Math.max(160, c.w - this.pads.l - this.pads.r);
     const h = Math.max(160, c.h - this.pads.t - this.pads.b);
     if (this.mode === 'globe') return c.scaleForRadius(this.phone() ? Math.min(w * 0.47, h * 0.42) : Math.min(w * 0.46, h * 0.49));
-    return Math.max(this.fit(HOME.flat.box, HOME.flat.at).scale, h / (SHEET[1] * 2.6));
+    const fit = this.fit(HOME.flat.box, HOME.flat.at).scale;
+    // taller than the box allows, but beside panels only as far as the oceans can go under them
+    return clamp(h / (SHEET[1] * 2.6), fit, this.phone() ? Infinity : fit * 1.15);
   }
   private minScale() {
     return this.homeScale() * 0.8;

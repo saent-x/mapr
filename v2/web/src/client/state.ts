@@ -3,7 +3,7 @@ import { batch, computed, effect, signal } from '@preact/signals';
 import type { Cited, DeskEvent, ErrorCode, EventResponse, EventsResponse, HistoryResponse, LiveMessage, MaprEvent, SearchResponse } from '../types';
 import { isFresh } from '../window';
 import * as api from './api';
-import { byRecent, byWeight, HOUR, ms } from './format';
+import { byRecent, byWeight, HOUR, ms, plural } from './format';
 import { countries, countryName, place } from './geo';
 import type { Flow, Layers, Mark, Mode, Scene } from './map/view';
 import type { Callout } from './map/labels';
@@ -453,7 +453,7 @@ export const callouts = computed<Callout[]>(() => {
       key,
       n: String(n),
       name: s.name,
-      meta: [e.source_count === 1 ? '1 source' : `${e.source_count} sources`, e.category].filter(Boolean).join(' · '),
+      meta: [plural(e.source_count, 'source'), e.category].filter(Boolean).join(' · '),
       title: e.title,
       severe: (e.severity ?? 0) >= 3,
       card: out.size < 4 && selectedId.value === null,

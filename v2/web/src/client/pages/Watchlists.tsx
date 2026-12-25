@@ -2,7 +2,7 @@ import { signal } from '@preact/signals';
 import { useState } from 'preact/hooks';
 import type { Watch } from '../../types';
 import { addWatch, editWatch, isSaved, removeWatch, saved, toggleSaved, watches, watchFor, watchMatches } from '../account';
-import { ago, buckets, DAY, HOUR, ms, num } from '../format';
+import { ago, buckets, DAY, HOUR, ms, num, plural } from '../format';
 import { parseQuery } from '../query';
 import { mapPath } from '../router';
 import { loaded, now, recent } from '../state';
@@ -86,7 +86,7 @@ function WatchCard({ w }: { w: Watch }) {
         </span>
       </div>
       <a class="m-watch__map" href={mapPath(null, w.query)} aria-label={`${w.name} on the map`}>
-        <MiniMap events={events} label={`${events.length} events`} />
+        <MiniMap events={events} label={plural(events.length, 'event')} />
       </a>
       <p class="m-tally">
         <span>

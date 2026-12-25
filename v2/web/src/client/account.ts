@@ -3,7 +3,7 @@
 import { computed, signal } from '@preact/signals';
 import type { Alert, Cited, DeskEvent, MeResponse, Passkey, Report, ReportSummary, SavedEvent, Usage, User, Watch } from '../types';
 import * as api from './api';
-import { fullDate, ms, title as cap } from './format';
+import { fullDate, ms, plural, title as cap } from './format';
 import { byCountry, matches, parseQuery, targets, type Query } from './query';
 import { citedFrom, onLive, onNew, reconnect, toast } from './state';
 import { kept } from './store';
@@ -128,6 +128,7 @@ function forget() {
   myAlerts.value = [];
   mySaved.value = [];
   myReports.value = [];
+  void loadMe(); // the day's answer count is this browser's own again
 }
 export async function newRecoveryCode() {
   try {
@@ -341,7 +342,7 @@ export async function makeReport(q: Query, events: DeskEvent[], answer: { id: st
   }
   const rows = byCountry(events);
   const high = events.filter((e) => (e.severity ?? 0) >= 3).length;
-  const plain = `${events.length} events in ${rows.length} countries by ${fullDate(Date.now())}, ${high} rated high or critical.`;
+  const plain = `${plural(events.length, 'event')} in ${plural(rows.length, 'country', 'countries')} by ${fullDate(Date.now())}, ${high} rated high or critical.`;
   const report: Report = { id: uid(), title: cap(q.text), question: q.text, created_at: new Date().toISOString(), text: answer?.text ?? plain, events: answer?.events ?? events.slice(0, 30).map(citedFrom) };
   localReports.value = [report, ...localReports.value].slice(0, 50);
   return report.id;
