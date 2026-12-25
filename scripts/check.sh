@@ -10,10 +10,6 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../v2"
 DEPLOY=deploy/stbrn-studios
 
 check_server() {
-  # Test against the Postgres image production runs.
-  local tag
-  tag=$(sed -n 's/^PARADEDB_TAG=//p' "$DEPLOY/.env.example")
-  export TEST_PARADEDB_IMAGE="paradedb/paradedb:${tag:?PARADEDB_TAG is missing from $DEPLOY/.env.example}"
   cd server
   pnpm install --frozen-lockfile
   pnpm typecheck
@@ -38,8 +34,9 @@ check_embedder() {
 }
 
 check_deploy() {
-  bash -n "$DEPLOY/deploy.sh"
-  if command -v shellcheck >/dev/null; then shellcheck --severity=warning "$DEPLOY/deploy.sh" ../scripts/*.sh; fi
+  local f
+  for f in "$DEPLOY"/*.sh; do bash -n "$f"; done
+  if command -v shellcheck >/dev/null; then shellcheck --severity=warning "$DEPLOY"/*.sh ../scripts/*.sh; fi
   docker compose -f "$DEPLOY/compose.yml" --env-file "$DEPLOY/.env.example" --profile tunnel config --quiet
 }
 

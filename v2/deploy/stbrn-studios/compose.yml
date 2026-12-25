@@ -1,14 +1,14 @@
-# MAPR v2 on stbrn-studios. All state lives under /data/mapr (never the root drive).
+# MAPR on stbrn-studios. All state lives under /data/mapr (never the root drive).
 # Nothing here listens on a public interface; Cloudflare reaches the API through the tunnel.
 name: mapr
 
-# The embedder (127.0.0.1:8788, model cache in /data/mapr/models) is defined next to its code.
-include:
-  - ../../embedder/compose.embedder.yml
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "20m", max-file: "5" }
 
 services:
   db:
-    image: paradedb/paradedb:${PARADEDB_TAG:?pin a tag in .env}
+    image: paradedb/paradedb:0.26.3-pg18
     restart: unless-stopped
     # Host uid 999 is caddy on stbrn-studios; run as an id nothing on the host uses.
     user: "50999:50999"
@@ -19,7 +19,8 @@ services:
     secrets: [pg_password]
     volumes:
       - /data/mapr/pg:/var/lib/postgresql
-      - ../../db/migrations:/docker-entrypoint-initdb.d:ro
+      # The base schema of a new database. The ingestor applies the migrations after it.
+      - ../../db/migrations/0001_init.sql:/docker-entrypoint-initdb.d/0001_init.sql:ro
     ports:
       - "127.0.0.1:5433:5432"
     shm_size: 1g
@@ -33,56 +34,111 @@ services:
       test: ["CMD-SHELL", "pg_isready -U mapr -d mapr"]
       interval: 10s
       retries: 6
+    logging: *logging
 
-  # Feed poller, clustering, job queue and the local API for the Worker (via the tunnel).
-  # Same compose network as db (the default one); reaches Postgres as db:5432.
-  # First run and updates: bash deploy.sh (creates the API token, seeds sources, starts everything).
+  # Nightly dumps in /data/mapr/backups; also run by deploy.sh before a migration.
+  backup:
+    image: paradedb/paradedb:0.26.3-pg18
+    restart: unless-stopped
+    user: "50999:50999"
+    entrypoint: ["bash", "/backup.sh"]
+    command: [nightly]
+    environment:
+      PGHOST: db
+      PGUSER: mapr
+      PGDATABASE: mapr
+    secrets: [pg_password]
+    volumes:
+      - ./backup.sh:/backup.sh:ro
+      - /data/mapr/backups:/backups
+    depends_on:
+      db: { condition: service_healthy }
+    cpu_shares: 256
+    logging: *logging
+
+  # Multilingual embeddings and geocoding (v2/embedder). The models are in /data/mapr/models: deploy.sh
+  # fetches them, so a restart never depends on the Hugging Face Hub.
+  embedder:
+    build: ../../embedder
+    image: mapr-embedder:local
+    restart: unless-stopped
+    user: "10001:10001"
+    environment:
+      MODEL_CACHE_DIR: /models
+      GAZETTEER_PATH: /models/geonames/gazetteer.tsv.gz
+      TORCH_THREADS: "6"
+      OMP_NUM_THREADS: "6"
+      MKL_NUM_THREADS: "6"
+      HF_HUB_OFFLINE: "1"
+    volumes:
+      - /data/mapr/models:/models
+    ports:
+      - "127.0.0.1:8788:8788"
+    mem_limit: 10g
+    # Matches the thread count, so it cannot starve Postgres and the ingestor.
+    cpus: 6
+    logging: *logging
+
+  # Writes English headlines and summaries (v2/server/src/write). It gives way to everything else.
+  writer:
+    # Build 13681 of the server tag, which is rebuilt daily. Without the zero budget the model now and
+    # then thinks aloud until its answer is cut off, although each request turns thinking off.
+    image: ghcr.io/ggml-org/llama.cpp:server@sha256:51eedc876589a6ac3f0d99b62aa37a538250801c3045e9fdf344cd3c3bdd63fe
+    restart: unless-stopped
+    user: "10001:10001"
+    command: >
+      --model /models/writer/gemma-4-E4B_q4_0-it.gguf
+      --ctx-size 8192 --parallel 1 --threads 5
+      --host 0.0.0.0 --port 8080 --no-webui
+      --reasoning-budget 0
+    volumes:
+      - /data/mapr/models:/models:ro
+    mem_limit: 8g
+    cpu_shares: 128
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      retries: 3
+    logging: *logging
+
+  # Reads the feeds, groups reports into events, runs the jobs and serves the API to the Worker.
   ingestor:
     build:
       context: ../..
       dockerfile: server/Dockerfile
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-}
     image: mapr-ingestor:local
     restart: unless-stopped
     # Same id as the db, so it can read the 0400 secrets; nothing on the host uses it.
     user: "50999:50999"
     depends_on:
-      db:
-        condition: service_healthy
+      db: { condition: service_healthy }
     environment:
       PGHOST: db
       PGPORT: "5432"
-      PGUSER: mapr
-      PGDATABASE: mapr
       PG_PASSWORD_FILE: /run/secrets/pg_password
       API_TOKEN_FILE: /run/secrets/api_token
       EMBEDDER_URL: http://embedder:8788
-      # local, or cloudflare (Workers AI while the neuron budget is open, same model locally after).
-      EMBED_PROVIDER: ${EMBED_PROVIDER:-local}
-      EMBED_MODEL_ID: ${EMBED_MODEL_ID:-BAAI/bge-m3}
+      WRITER_URL: http://writer:8080
       CF_ACCOUNT_ID: ${CF_ACCOUNT_ID:-}
       CF_API_TOKEN_FILE: /run/secrets/cf_api_token
-      HTTP_HOST: 0.0.0.0
-      HTTP_PORT: "8787"
-      POLL_INTERVAL_MIN: "30"
-      CLUSTER_THRESHOLD: "0.71"
+      # Workers AI gives the account 10,000 free neurons a day; the Worker's answers use up to 850.
       DAILY_NEURON_CEILING: "9000"
-      LOG_LEVEL: info
     secrets: [pg_password, api_token, cf_api_token]
     ports:
       - "127.0.0.1:8787:8787"
     stop_grace_period: 30s
     mem_limit: 2g
-    logging:
-      driver: json-file
-      options:
-        max-size: "20m"
-        max-file: "7"
+    logging: *logging
 
-  # Cloudflare Tunnel: the Worker reaches the ingestor API at mapr-api.stbrn.studio, with no open port.
+  # Cloudflare Tunnel: the Worker reaches the API at mapr-api.stbrn.studio, with no open port.
   # Locally managed: the hostname -> http://ingestor:8787 rule is tunnel.yml next to this file.
   # Starts only once /data/mapr/secrets/tunnel_token holds a token (deploy.sh turns the profile on).
   tunnel:
-    image: cloudflare/cloudflared:${CLOUDFLARED_TAG:?pin a tag in .env}
+    image: cloudflare/cloudflared:2026.12.2
     profiles: [tunnel]
     restart: unless-stopped
     user: "50999:50999"
@@ -93,20 +149,16 @@ services:
     volumes:
       - ./tunnel.yml:/etc/cloudflared/config.yml:ro
     depends_on: [ingestor]
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+    logging: *logging
 
 secrets:
   pg_password:
     file: /data/mapr/secrets/pg_password
   api_token:
     file: /data/mapr/secrets/api_token
-  # Workers AI token (Account > Workers AI > Read/Edit). Empty until EMBED_PROVIDER=cloudflare.
+  # Workers AI token (Account > Workers AI > Read/Edit).
   cf_api_token:
     file: /data/mapr/secrets/cf_api_token
-  # Tunnel token (dashboard > Networking > Tunnels > mapr). Empty until the tunnel exists.
+  # Tunnel token (dashboard > Networking > Tunnels > mapr-ai).
   tunnel_token:
     file: /data/mapr/secrets/tunnel_token

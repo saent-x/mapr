@@ -28,6 +28,9 @@ COPY --from=build /app/dist ./dist
 COPY server/package.json ./
 COPY db/migrations ./migrations
 COPY sources/sources.json ./sources/sources.json
+ARG GIT_COMMIT=dev
+ENV GIT_COMMIT=$GIT_COMMIT
+LABEL studio.stbrn.mapr=ingestor
 USER node
 EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
