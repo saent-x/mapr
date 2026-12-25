@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { reportMarkdown } from '../src/account';
 import { hub } from '../src/live';
+import { reportMarkdown } from '../src/markdown';
 import type { Alert, Report, SavedEvent, Watch } from '../src/types';
 import { live } from './fixtures';
 import { aiStream, Browser, ingestServer, readSse } from './helpers';
@@ -77,16 +77,14 @@ describe('saved events', () => {
 });
 
 describe('reports', () => {
-  it('keep an answer with its sources and export it as Markdown', async () => {
+  it('keep an answer with its sources, for their owner only', async () => {
     ingestServer({ '/v1/search': () => Response.json({ events: [{ ...live(11, { title: 'Fire *in* Izmir' }), score: 1 }] }) });
     const b = new Browser(() => aiStream(['A fire broke out [11].']));
     await b.signUp();
     const done = (await readSse(await b.fetch('/api/ask', { method: 'POST', json: { q: 'What burns?' } }))).at(-1)!;
     const { body } = await b.call<{ report: Report }>('POST', '/api/reports', { answer_id: done.data.id });
     expect(body.report).toMatchObject({ title: 'What burns?', text: 'A fire broke out [11].', events: [{ id: 11 }] });
-    const res = await b.fetch(`/api/reports/${body.report.id}/export`);
-    expect(res.headers.get('content-disposition')).toMatch(/^attachment; filename="mapr-report-\d{4}-\d\d-\d\d\.md"$/);
-    expect(await res.text()).toContain('A fire broke out [^1].\n\n[^1]: Fire \\*in\\* Izmir. [Wire](https://example.com/11)');
+    expect(reportMarkdown((await b.call<{ report: Report }>('GET', `/api/reports/${body.report.id}`)).body.report)).toContain('A fire broke out [^1].\n\n[^1]: Fire \\*in\\* Izmir. [Wire](https://example.com/11)');
     const other = new Browser();
     await other.signUp();
     expect((await other.call('GET', `/api/reports/${body.report.id}`)).status).toBe(404);

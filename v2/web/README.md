@@ -30,7 +30,7 @@ flowchart LR
 | `src/ask.ts`, `src/brief.ts`, `src/watches.ts` | Everything that uses a model |
 | `src/push.ts`, `src/client/public/sw.js` | Notifications for closed desks |
 | `src/model.ts`, `src/quota.ts`, `src/cite.ts` | Model calls, their limits, and the citation check |
-| `src/auth.ts`, `src/account.ts`, `src/pins.ts`, `src/copies.ts` | Accounts and what they own |
+| `src/auth.ts`, `src/account.ts`, `src/pins.ts`, `src/copies.ts`, `src/markdown.ts` | Accounts and what they own |
 | `src/events.ts`, `src/ingest.ts` | One event by id, and the client for the ingest server |
 | `src/types.ts`, `src/window.ts` | Shared with the page |
 | `src/client` | The page, below. Nothing loads from a third party. |
@@ -86,7 +86,7 @@ Two secrets, set with `pnpm exec wrangler secret put <name>`:
 | Secret | Holds |
 | --- | --- |
 | `INGEST_TOKEN` | The ingest server's API token |
-| `VAPID_KEY` | The key that signs push notifications. Without it they are off. A new key ends every subscription. |
+| `VAPID_KEY` | The key that signs push notifications. Without it they are off. A new key ends every subscription: empty the `push_subs` table after setting one, and people turn notifications on again. |
 
 To make a `VAPID_KEY` and set it without showing it:
 
