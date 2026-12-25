@@ -70,7 +70,7 @@ Open `/live?seq=N` with the `seq` of the list you hold. The hub sends what chang
 | `{ type: 'reload' }` | Too far behind. Fetch `/api/events` again. |
 | `{ type: 'alert', alert }` | A watch matched. Signed-in desks only. |
 
-`ping` gets `pong`. Events leave the desk after 24 hours without a message. Close code 4001 means the account signed out: connect again.
+`ping` gets `pong`. Events leave the desk after 24 hours without a message. Close code 4001 means this session ended: connect again, signed out.
 
 `/sw.js` shows push notifications. Clicking one opens the desk, or sends an open one the message `{ type: 'open', url }`.
 

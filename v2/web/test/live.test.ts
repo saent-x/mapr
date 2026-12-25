@@ -118,7 +118,7 @@ describe('GET /live', () => {
     expect(events(a.got).map((m) => [m.seq, m.upsert.length])).toEqual([[0, 100], [0, 100], [1, 50]]);
   });
 
-  it('sends an alert to its owner only, and closes their sockets on sign-out', async () => {
+  it('sends an alert to its owner only, and closes the sockets of the session that signs out', async () => {
     const ada = new Browser();
     const { user } = await ada.signUp();
     const hers = await open('/live', ada);
@@ -132,7 +132,12 @@ describe('GET /live', () => {
     hers.ws.addEventListener('close', (e) => {
       code = e.code;
     });
-    await ada.call('POST', '/api/auth/logout', {});
+    const laptop = new Browser(undefined, ada.authenticator);
+    await laptop.signIn();
+    const there = await open('/live', laptop);
+    await ada.call('POST', '/api/auth/logout');
     await until(() => code === 4001);
+    expect(await live.toUser(user.id, { type: 'reload' })).toBe(1);
+    await until(() => there.got.length === 1);
   });
 });
