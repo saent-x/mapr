@@ -24,6 +24,7 @@ SPECIFICITY = {"city": 3, "admin1": 2, "region": 2, "water": 1, "country": 1}
 CONTEXT_BONUS = 2.0
 NAME_BONUS = 1.0  # the mention is the place's own name, not one of its alternate names
 SOURCE_BONUS = 0.3
+SHORT_FOR = {"new york": "new york city"}  # the state's name too, but the city is meant
 MIN_SCORE = 0.5  # NER confidence below this is mostly noise on headlines
 
 
@@ -58,12 +59,19 @@ class GeoResult:
 def base_score(p: Place) -> float:
     if p.kind == "country":
         return 3.0
-    if p.kind == "admin1":
-        return 1.2
     if p.kind in ("region", "water"):
         return 1.0
-    fame = 0.4 * math.log10(p.spellings + 1)
-    return 0.25 * math.log10(p.population + 1) + fame + (0.5 if p.capital else 0.0)
+    known = 0.25 * math.log10(p.population + 1) + 0.4 * math.log10(p.spellings + 1)
+    if (
+        p.kind == "admin1"
+    ):  # loses to its own big city (New York), not to a small town of its name (California, Maryland)
+        return max(1.2, known - 0.5)
+    return known + (0.5 if p.capital else 0.0)
+
+
+def own_name(p: Place, key: str) -> bool:
+    """Whether the place itself is called this, and not only by one of its alternate names."""
+    return normalize(p.name) in (key, SHORT_FOR.get(key))
 
 
 def lookup(gaz: Gazetteer, key: str) -> list[Place]:
@@ -171,7 +179,7 @@ def from_hint(gaz: Gazetteer, place: str | None, country: str | None) -> GeoResu
         key = normalize(part)
         cands = _named(gaz, key, TERRITORIES.get(key, cc), states)
         if cands:
-            p = max(cands, key=lambda p: base_score(p) + (NAME_BONUS if normalize(p.name) == key else 0))
+            p = max(cands, key=lambda p: base_score(p) + (NAME_BONUS if own_name(p, key) else 0))
             # The gazetteer has the official or local name (Janin, Al Hudaydah); the writer knows the usual one.
             name = p.name if p.kind == "country" else part.strip()
             return GeoResult(name, p.cc or cc, p.lat, p.lon, p.kind, 0.9)
@@ -182,7 +190,7 @@ def from_hint(gaz: Gazetteer, place: str | None, country: str | None) -> GeoResu
 def _pick(m: Mention, context: set[str], sources: set[str]) -> Place:
     def score(p: Place) -> float:
         s = base_score(p)
-        if normalize(p.name) == m.key:
+        if own_name(p, m.key):
             s += NAME_BONUS
         if p.cc and p.cc in context:
             s += CONTEXT_BONUS

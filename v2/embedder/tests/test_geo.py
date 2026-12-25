@@ -47,6 +47,49 @@ ROWS = [
     ),
     ("4180439", "Atlanta", "Atlanta", "Atlanta GA,Atlante,Атланта", 33.75, -84.39, "P", "PPLA", "US", "", "GA", 498000),
     (
+        "5332921",
+        "California",
+        "California",
+        "CA,Californie,Kalifornien",
+        37.25,
+        -119.75,
+        "A",
+        "ADM1",
+        "US",
+        "",
+        "CA",
+        39431263,
+    ),
+    (
+        "4350049",
+        "California",
+        "California",
+        "Kaliforniya,Kalifornija,Калифорния,Каліфорнія,加利福尼亚",
+        38.3,
+        -76.51,
+        "P",
+        "PPL",
+        "US",
+        "",
+        "MD",
+        11857,
+    ),
+    ("5128638", "New York", "New York", "NY,New York State", 43, -75.5, "A", "ADM1", "US", "", "NY", 19867248),
+    (
+        "5128581",
+        "New York City",
+        "New York City",
+        "New York,NYC,Nueva York",
+        40.71,
+        -74.01,
+        "P",
+        "PPL",
+        "US",
+        "",
+        "NY",
+        8804190,
+    ),
+    (
         "6252001",
         "United States",
         "United States",
@@ -303,6 +346,13 @@ def test_ambiguous_name_follows_context(gaz):
     assert go(gaz, [("Georgia", "LOC", 3)]).country == "GE"
     r = go(gaz, [("Georgia", "LOC", 3), ("Atlanta", "LOC", 1)])
     assert (r.country, r.place) == ("US", "Atlanta")
+
+
+def test_state_beats_its_small_namesakes_but_not_its_big_city(gaz):
+    r = go(gaz, [("California", "LOC", 3)], sources=["US"])
+    assert (r.precision, r.lat) == ("admin1", 37.25)
+    assert from_hint(gaz, "California", "United States").lat == 37.25
+    assert go(gaz, [("New York", "LOC", 3)]).place == "New York City"
 
 
 def test_big_city_beats_namesake_even_from_local_outlet(gaz):
