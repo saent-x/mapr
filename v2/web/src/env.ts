@@ -1,9 +1,12 @@
 import type { LiveHub } from './live';
 
 export interface Env {
-  SNAPSHOT: KVNamespace;
   LIVE: DurableObjectNamespace<LiveHub>;
-  ASSETS: Fetcher;
+  DB: D1Database;
+  AI: Ai;
+  RL_API: RateLimit;
+  RL_AUTH: RateLimit;
+  RL_ASK: RateLimit;
   INGEST_URL: string;
   /** Secret: `wrangler secret put INGEST_TOKEN`. */
   INGEST_TOKEN: string;

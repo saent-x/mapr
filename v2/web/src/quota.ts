@@ -1,0 +1,67 @@
+// What answers may cost. Two limits: questions per asker per day, and Workers AI neurons per day.
+// The account has 10,000 free neurons a day; the ingest server's triage uses up to 9,000 of them.
+import type { Env } from './env';
+import { Failure } from './http';
+import type { Usage } from './types';
+import { hmac, iso, nextUtcMidnight, utcDay } from './util';
+
+export const ASKS_PER_DAY = { signedOut: 3, signedIn: 20 } as const;
+
+/**
+ * The day's neurons at which each kind of work stops until 00:00 UTC. Staggered, so visitors
+ * cannot use up what members need, and questions cannot use up what the brief and watches need.
+ */
+export const NEURON_CAPS = { signedOut: 400, signedIn: 700, desk: 850 } as const;
+export type Payer = keyof typeof NEURON_CAPS;
+
+export interface Asker {
+  /** User id, or a keyed hash of the address. */
+  who: string;
+  signedIn: boolean;
+}
+
+export async function asker(env: Env, userId: string | null, ip: string, now: number): Promise<Asker> {
+  if (userId) return { who: userId, signedIn: true };
+  // An IPv6 caller controls a whole /64. Keyed and salted by day, so the table holds no addresses.
+  const net = ip.includes(':') ? ip.split(':').slice(0, 4).join(':') : ip;
+  return { who: `ip:${(await hmac(env.INGEST_TOKEN, `${utcDay(now)} ${net}`)).slice(0, 32)}`, signedIn: false };
+}
+
+const limitOf = (a: Asker) => (a.signedIn ? ASKS_PER_DAY.signedIn : ASKS_PER_DAY.signedOut);
+const usage = (a: Asker, used: number, now: number): Usage => ({ asks_used: used, asks_limit: limitOf(a), resets_at: iso(nextUtcMidnight(now)) });
+
+export async function readUsage(db: D1Database, a: Asker, now: number): Promise<Usage> {
+  const n = await db.prepare('SELECT n FROM asks WHERE day = ? AND who = ?').bind(utcDay(now), a.who).first<number>('n');
+  return usage(a, n ?? 0, now);
+}
+
+/** Count one question, or fail when the day's are used up. */
+export async function takeAsk(db: D1Database, a: Asker, now: number): Promise<Usage> {
+  const n = await db
+    .prepare('INSERT INTO asks (day, who, n) VALUES (?1, ?2, 1) ON CONFLICT DO UPDATE SET n = n + 1 WHERE n < ?3 RETURNING n')
+    .bind(utcDay(now), a.who, limitOf(a))
+    .first<number>('n');
+  if (n === null) throw new Failure('quota', a.signedIn ? 'You have used today’s questions' : 'Sign in to ask more today');
+  return usage(a, n, now);
+}
+
+/** Give a question back when it got no answer. */
+export async function returnAsk(db: D1Database, a: Asker, now: number): Promise<void> {
+  await db.prepare('UPDATE asks SET n = n - 1 WHERE day = ? AND who = ? AND n > 0').bind(utcDay(now), a.who).run();
+}
+
+/**
+ * Set neurons aside before a model call. Call the result with what the call really used.
+ * Fails with `ai_paused` once the payer's share of the day is gone: work waits, it is never done worse.
+ */
+export async function reserveNeurons(db: D1Database, payer: Payer, estimate: number, now: number): Promise<(used: number) => Promise<void>> {
+  const day = utcDay(now);
+  const left = await db
+    .prepare('INSERT INTO ai_usage (day, neurons) VALUES (?1, ?2) ON CONFLICT DO UPDATE SET neurons = neurons + ?2 WHERE neurons + ?2 <= ?3 RETURNING neurons')
+    .bind(day, estimate, NEURON_CAPS[payer])
+    .first<number>('neurons');
+  if (left === null) throw new Failure('ai_paused', 'Answers are paused until 00:00 UTC');
+  return async (used) => {
+    await db.prepare('UPDATE ai_usage SET neurons = max(0, neurons + ?) WHERE day = ?').bind(used - estimate, day).run();
+  };
+}

@@ -1,35 +1,222 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { Env } from './env';
+import type { DeskEvent, LiveMessage, MaprEvent } from './types';
+import { iso } from './util';
+import { isFresh, toDesk, WINDOW_MS } from './window';
+
+export interface Change {
+  upsert: MaprEvent[];
+  /** Ids that must not be on the desk. */
+  drop: number[];
+  /** Where the next sync carries on. Stored with the events, so neither can get ahead of the other. */
+  cursor: string;
+  now: number;
+}
+
+export interface Applied {
+  /** Ids whose event is new or different. */
+  changed: number[];
+  removed: number;
+}
+
+export interface HubHealth {
+  /** Last successful sync, whether or not it brought anything. */
+  synced_at: number | null;
+  events: number;
+  seq: number;
+  sockets: number;
+}
+
+/** Live messages go out in chunks so one socket frame stays small. */
+const CHUNK = 100;
+/** Set by the Worker on the request it forwards: the signed-in user. */
+export const USER_HEADER = 'x-mapr-user';
 
 /**
- * One hub for every desk. Sockets use the hibernation API, so an idle hub is evicted
- * from memory and costs no duration; a broadcast wakes it, sends, and it sleeps again.
+ * The desk's 24-hour window and everyone watching it.
+ *
+ * Every change gets a sequence number. A page loads the window at some `seq` and opens its
+ * socket with it; the hub first sends what changed since, so nothing falls between the two.
+ * Sockets use the hibernation API: an idle hub leaves memory and bills no duration.
  */
 export class LiveHub extends DurableObject<Env> {
+  private readonly sql: SqlStorage;
+  /** The serialised window at `seq`, rebuilt when it changes. */
+  private cached: { seq: number; at: number; body: string } | null = null;
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.sql = ctx.storage.sql;
     // Keepalive answered by the runtime without waking the object.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS events (
+        id        INTEGER PRIMARY KEY,
+        seq       INTEGER NOT NULL,
+        last_seen INTEGER NOT NULL,
+        desk      TEXT NOT NULL,   -- DeskEvent
+        full      TEXT NOT NULL    -- MaprEvent
+      );
+      CREATE INDEX IF NOT EXISTS events_seq ON events (seq);
+      CREATE TABLE IF NOT EXISTS removed (id INTEGER PRIMARY KEY, seq INTEGER NOT NULL, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;
+    `);
   }
 
-  override async fetch(req: Request): Promise<Response> {
-    if (req.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
-      return new Response('expected websocket', { status: 426 });
+  /* ---------- news in ---------- */
+
+  cursor(): string | null {
+    return this.meta('cursor');
+  }
+
+  /** Store one page of news and send the difference to every socket. */
+  apply(c: Change): Applied {
+    const seq = this.seq() + 1;
+    const upsert: DeskEvent[] = [];
+    const remove: number[] = [];
+
+    this.ctx.storage.transactionSync(() => {
+      const take = (id: number) => {
+        if (this.sql.exec('DELETE FROM events WHERE id = ?', id).rowsWritten === 0) return;
+        this.sql.exec('INSERT OR REPLACE INTO removed (id, seq, at) VALUES (?, ?, ?)', id, seq, c.now);
+        remove.push(id);
+      };
+      for (const e of c.upsert) {
+        if (!isFresh(e, c.now)) {
+          take(e.id);
+          continue;
+        }
+        const full = JSON.stringify(e);
+        const [had] = this.sql.exec<{ full: string }>('SELECT full FROM events WHERE id = ?', e.id);
+        if (had?.full === full) continue;
+        const desk = toDesk(e);
+        this.sql.exec(
+          'INSERT OR REPLACE INTO events (id, seq, last_seen, desk, full) VALUES (?, ?, ?, ?, ?)',
+          e.id,
+          seq,
+          Date.parse(e.last_seen),
+          JSON.stringify(desk),
+          full,
+        );
+        this.sql.exec('DELETE FROM removed WHERE id = ?', e.id);
+        upsert.push(desk);
+      }
+      for (const id of c.drop) take(id);
+
+      // Events age out without a message: every reader applies the same 24 hours.
+      this.sql.exec('DELETE FROM events WHERE last_seen < ?', c.now - WINDOW_MS);
+      const [gone] = this.sql.exec<{ seq: number | null }>('SELECT max(seq) AS seq FROM removed WHERE at < ?', c.now - WINDOW_MS);
+      if (gone?.seq) {
+        this.sql.exec('DELETE FROM removed WHERE seq <= ?', gone.seq);
+        this.setMeta('floor', gone.seq);
+      }
+      this.setMeta('cursor', c.cursor);
+      this.setMeta('synced_at', c.now);
+      if (upsert.length || remove.length) {
+        this.setMeta('seq', seq);
+        this.setMeta('written_at', c.now);
+      }
+    });
+
+    if (upsert.length || remove.length) for (const m of eventMessages(seq - 1, seq, upsert, remove)) this.send(this.ctx.getWebSockets(), m);
+    return { changed: upsert.map((e) => e.id), removed: remove.length };
+  }
+
+  /* ---------- news out ---------- */
+
+  /** GET /api/events, already serialised: 1,000+ events are joined as text, never parsed. */
+  window(now: number): { version: string; body: string } {
+    const seq = this.seq();
+    // Same news, but a minute on some of it may have aged out.
+    if (this.cached?.seq !== seq || now - this.cached.at > 60_000) {
+      const rows: string[] = [];
+      for (const r of this.sql.exec<{ desk: string }>('SELECT desk FROM events WHERE last_seen >= ? ORDER BY last_seen DESC, id DESC', now - WINDOW_MS)) rows.push(r.desk);
+      const written = this.meta('written_at');
+      const head = `{"seq":${seq},"written_at":${written ? JSON.stringify(iso(Number(written))) : 'null'},"events":[`;
+      this.cached = { seq, at: now, body: `${head}${rows.join(',')}]}` };
     }
+    return { version: `${seq}.${this.cached.at}`, body: this.cached.body };
+  }
+
+  /** One event in full while it is in the window, else null. */
+  event(id: number): MaprEvent | null {
+    const [r] = this.sql.exec<{ full: string }>('SELECT full FROM events WHERE id = ?', id);
+    return r ? (JSON.parse(r.full) as MaprEvent) : null;
+  }
+
+  /** The heaviest events of the window, in full. */
+  top(limit: number, now: number): MaprEvent[] {
+    return this.sql
+      .exec<{ full: string }>(
+        `SELECT full FROM events WHERE last_seen >= ?
+         ORDER BY coalesce(json_extract(desk, '$.severity'), 0) DESC, json_extract(desk, '$.source_count') DESC, last_seen DESC LIMIT ?`,
+        now - WINDOW_MS,
+        limit,
+      )
+      .toArray()
+      .map((r) => JSON.parse(r.full) as MaprEvent);
+  }
+
+  health(): HubHealth {
+    const synced = this.meta('synced_at');
+    return {
+      synced_at: synced ? Number(synced) : null,
+      events: this.sql.exec<{ n: number }>('SELECT count(*) AS n FROM events').one().n,
+      seq: this.seq(),
+      sockets: this.ctx.getWebSockets().length,
+    };
+  }
+
+  /* ---------- sockets ---------- */
+
+  override async fetch(req: Request): Promise<Response> {
+    if (req.headers.get('upgrade')?.toLowerCase() !== 'websocket') return new Response('expected websocket', { status: 426 });
+    const user = req.headers.get(USER_HEADER);
     const { 0: client, 1: server } = new WebSocketPair();
-    this.ctx.acceptWebSocket(server);
+    this.ctx.acceptWebSocket(server, user ? [`user:${user}`] : []);
+    const since = new URL(req.url).searchParams.get('seq');
+    if (since !== null) this.catchUp(server, Number(since));
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  /** Send one already-serialised message to every socket. Returns how many got it. */
-  broadcast(message: string): number {
+  /** Send a message to one user's open desks. Returns how many got it. */
+  toUser(userId: string, message: LiveMessage): number {
+    return this.send(this.ctx.getWebSockets(`user:${userId}`), message);
+  }
+
+  /** Close a user's sockets, so that signing out also ends their alerts. The page reconnects signed out. */
+  dropUser(userId: string): void {
+    for (const ws of this.ctx.getWebSockets(`user:${userId}`)) ws.close(4001, 'signed out');
+  }
+
+  private catchUp(ws: WebSocket, since: number): void {
+    const seq = this.seq();
+    if (since === seq) return;
+    // Ahead of us (the hub was reset) or older than the removals we still hold.
+    if (!Number.isInteger(since) || since > seq || since < Number(this.meta('floor') ?? 0)) {
+      this.send([ws], { type: 'reload' });
+      return;
+    }
+    const upsert = this.sql
+      .exec<{ desk: string }>('SELECT desk FROM events WHERE seq > ?', since)
+      .toArray()
+      .map((r) => JSON.parse(r.desk) as DeskEvent);
+    const remove = this.sql
+      .exec<{ id: number }>('SELECT id FROM removed WHERE seq > ?', since)
+      .toArray()
+      .map((r) => r.id);
+    for (const m of eventMessages(since, seq, upsert, remove)) this.send([ws], m);
+  }
+
+  private send(sockets: WebSocket[], message: LiveMessage): number {
+    const text = JSON.stringify(message);
     let sent = 0;
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of sockets) {
       try {
-        ws.send(message);
+        ws.send(text);
         sent++;
       } catch {
-        // socket already closing; the runtime drops it
+        // Already closing; the runtime drops it.
       }
     }
     return sent;
@@ -38,21 +225,30 @@ export class LiveHub extends DurableObject<Env> {
   /** Clients only listen. */
   override webSocketMessage(): void {}
 
-  override webSocketClose(ws: WebSocket, code: number, reason: string): void {
-    try {
-      ws.close(code === 1005 ? 1000 : code, reason);
-    } catch {
-      // already closed
-    }
+  /* ---------- meta ---------- */
+
+  private seq(): number {
+    return Number(this.meta('seq') ?? 0);
   }
 
-  override webSocketError(ws: WebSocket): void {
-    try {
-      ws.close(1011, 'error');
-    } catch {
-      // already closed
-    }
+  private meta(k: 'seq' | 'cursor' | 'written_at' | 'synced_at' | 'floor'): string | null {
+    const [r] = this.sql.exec<{ v: string }>('SELECT v FROM meta WHERE k = ?', k);
+    return r?.v ?? null;
+  }
+
+  private setMeta(k: 'seq' | 'cursor' | 'written_at' | 'synced_at' | 'floor', v: string | number): void {
+    this.sql.exec('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)', k, String(v));
   }
 }
 
-export const hub = (env: Env) => env.LIVE.get(env.LIVE.idFromName('global'));
+/** The change as socket messages. Only the last one carries the new seq, so a page cut off half way catches up on the rest. */
+function eventMessages(from: number, seq: number, upsert: DeskEvent[], remove: number[]): LiveMessage[] {
+  const out: LiveMessage[] = [];
+  for (let i = 0; i === 0 || i < upsert.length; i += CHUNK) {
+    const last = i + CHUNK >= upsert.length;
+    out.push({ type: 'events', seq: last ? seq : from, upsert: upsert.slice(i, i + CHUNK), remove: i === 0 ? remove : [] });
+  }
+  return out;
+}
+
+export const hub = (env: Env) => env.LIVE.getByName('global');
