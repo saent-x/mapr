@@ -90,7 +90,7 @@ function WatchCard({ w }: { w: Watch }) {
       </a>
       <p class="m-tally">
         <span>
-          <b>{loaded.value === 'loading' ? '–' : num(events.length)}</b> events
+          <b>{loaded.value === 'loading' ? '–' : num(events.length)}</b> {events.length === 1 ? 'event' : 'events'}
         </span>
         <span class={high ? 'is-high' : ''}>
           <b>{num(high)}</b> high
