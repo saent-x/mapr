@@ -38,7 +38,7 @@ async function newSession(db: D1Database, userId: string, now: number): Promise<
 }
 
 /** Who is signed in, and the id of their session: the hash of its token. */
-async function readSession(c: Ctx): Promise<{ user: User; session: string } | null> {
+export async function readSession(c: Ctx): Promise<{ user: User; session: string } | null> {
   const token = getCookie(c, SESSION, 'host');
   if (!token) return null;
   const session = await sha256(token);
@@ -229,7 +229,7 @@ export const auth = new Hono<AppEnv>()
     if (!row) throw new Failure('invalid', 'That code does not match an account');
     const session = await newSession(db, row.id, Date.now());
     await db.batch([db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(row.id), session.insert]);
-    await hub(c.env).dropUser(row.id);
+    await hub(c.env).signedOut({ user: row.id });
     putCookie(c, SESSION, session.token, SESSION_TTL);
     return c.json({ user: toUser(row), recovery_code: code });
   })
@@ -239,11 +239,12 @@ export const auth = new Hono<AppEnv>()
     const token = getCookie(c, SESSION, 'host');
     clearSession(c);
     if (token) {
-      const row = await c.env.DB.prepare('DELETE FROM sessions WHERE token_hash = ? RETURNING user_id').bind(await sha256(token)).first<{ user_id: string }>();
-      if (row) {
-        if (c.req.query('all') === '1') await c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(row.user_id).run();
-        await hub(c.env).dropUser(row.user_id);
-      }
+      const session = await sha256(token);
+      const row = await c.env.DB.prepare('DELETE FROM sessions WHERE token_hash = ? RETURNING user_id').bind(session).first<{ user_id: string }>();
+      if (row && c.req.query('all') === '1') {
+        await c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(row.user_id).run();
+        await hub(c.env).signedOut({ user: row.user_id });
+      } else if (row) await hub(c.env).signedOut({ session });
     }
     return c.json({ ok: true });
   });

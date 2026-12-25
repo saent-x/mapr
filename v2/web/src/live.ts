@@ -31,8 +31,9 @@ type MetaKey = 'seq' | 'cursor' | 'written_at' | 'synced_at' | 'floor' | 'matche
 
 /** Live messages go out in chunks so one socket frame stays small. */
 const CHUNK = 100;
-/** Set by the Worker on the request it forwards: the signed-in user. */
+/** Set by the Worker on the request it forwards: the signed-in user, and their session's id. */
 export const USER_HEADER = 'x-mapr-user';
+export const SESSION_HEADER = 'x-mapr-session';
 
 /**
  * The desk's 24-hour window and everyone watching it.
@@ -186,7 +187,7 @@ export class LiveHub extends DurableObject<Env> {
     if (req.headers.get('upgrade')?.toLowerCase() !== 'websocket') return new Response('expected websocket', { status: 426 });
     const user = req.headers.get(USER_HEADER);
     const { 0: client, 1: server } = new WebSocketPair();
-    this.ctx.acceptWebSocket(server, user ? [`user:${user}`] : []);
+    this.ctx.acceptWebSocket(server, user ? [`user:${user}`, `session:${req.headers.get(SESSION_HEADER)}`] : []);
     const since = new URL(req.url).searchParams.get('seq');
     if (since !== null) this.catchUp(server, Number(since));
     return new Response(null, { status: 101, webSocket: client });
@@ -197,9 +198,10 @@ export class LiveHub extends DurableObject<Env> {
     return this.send(this.ctx.getWebSockets(`user:${userId}`), message);
   }
 
-  /** Close a user's sockets, so that signing out also ends their alerts. The page reconnects signed out. */
-  dropUser(userId: string): void {
-    for (const ws of this.ctx.getWebSockets(`user:${userId}`)) ws.close(4001, 'signed out');
+  /** Close the sockets of a session, or of all a user's sessions, so that signing out also ends the alerts there. */
+  signedOut(who: { session: string } | { user: string }): void {
+    const tag = 'session' in who ? `session:${who.session}` : `user:${who.user}`;
+    for (const ws of this.ctx.getWebSockets(tag)) ws.close(4001, 'signed out');
   }
 
   private catchUp(ws: WebSocket, since: number): void {

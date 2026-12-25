@@ -1,13 +1,13 @@
 import { Hono } from 'hono';
 import { alerts, me, reports, saved, watches } from './account';
 import { ANSWER_TTL, ask } from './ask';
-import { auth, currentUser } from './auth';
+import { auth, readSession } from './auth';
 import { latestBrief, writeBrief } from './brief';
 import type { Env } from './env';
 import { archive, eventDetail, eventPage } from './events';
 import { cached, categoryList, countryList, Failure, failure, int, limited, limit, optStr, sameOrigin, type AppEnv } from './http';
 import { IngestError } from './ingest';
-import { hub, USER_HEADER } from './live';
+import { hub, SESSION_HEADER, USER_HEADER } from './live';
 import { ModelError } from './model';
 import { syncPins } from './pins';
 import { pushAlerts } from './push';
@@ -48,10 +48,13 @@ app.get('/live', async (c) => {
   const origin = c.req.header('origin');
   if (origin && origin !== new URL(c.req.url).origin) throw new Failure('forbidden', 'Cross-site request refused');
   await limit(c, 'RL_API');
-  const user = await currentUser(c);
+  const who = await readSession(c);
   const headers = new Headers(c.req.raw.headers);
   headers.delete(USER_HEADER);
-  if (user) headers.set(USER_HEADER, user.id);
+  if (who) {
+    headers.set(USER_HEADER, who.user.id);
+    headers.set(SESSION_HEADER, who.session);
+  }
   return hub(c.env).fetch(new Request(c.req.raw, { headers }));
 });
 

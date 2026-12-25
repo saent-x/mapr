@@ -55,7 +55,7 @@ export const me = new Hono<AppEnv>()
     // Foreign keys cascade to every table that names the user.
     await db.batch([db.prepare('DELETE FROM users WHERE id = ?').bind(user.id), db.prepare('DELETE FROM asks WHERE who = ?').bind(user.id), ...results.map((r) => markPin(db, r.event_id))]);
     c.executionCtx.waitUntil(syncPins(c.env));
-    await hub(c.env).dropUser(user.id);
+    await hub(c.env).signedOut({ user: user.id });
     clearSession(c);
     return c.json({ ok: true });
   })
