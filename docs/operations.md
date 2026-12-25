@@ -29,7 +29,7 @@ From a checkout on a machine with SSH access to the server:
 v2/deploy/stbrn-studios/push.sh           # or push.sh <commit>
 ```
 
-It copies the committed files to `/data/mapr/src` and runs `deploy.sh` there. That script can be run again safely. It creates missing secrets, builds the images, fetches the models and builds the gazetteer when they are missing or out of date, dumps the database if there is a migration to apply, restarts what changed and loads the feed list. The server's `.env` stays as it is. Files that a deploy replaces or removes go to `/data/mapr/replaced/<commit>`.
+It copies the committed files to `/data/mapr/src` and runs `deploy.sh` there. That script can be run again safely. It creates missing secrets, builds the images, fetches the models and builds the gazetteer when they are missing or out of date, dumps the database if there is a migration to apply, restarts what changed and loads the feed list. The server's `.env` stays as it is. The files as they were before go to `/data/mapr/src-before-<commit>`. Delete old ones when you no longer need them.
 
 Everything on the server lives under `/data/mapr`: `src`, `pg`, `backups`, `secrets` and `models`. Keep the root drive clear, because it is small. Each deploy leaves build layers behind. Clear them now and then with `docker builder prune`.
 

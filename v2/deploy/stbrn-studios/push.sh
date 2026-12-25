@@ -9,6 +9,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 git archive "$rev" v2/db v2/deploy v2/embedder v2/server v2/sources | tar -x -C "$tmp"
 echo "$rev" > "$tmp/v2/REVISION"
-# Whatever this replaces or removes on the server is kept in /data/mapr/replaced/<commit>.
-rsync -az --delete --exclude .env --backup --backup-dir="/data/mapr/replaced/$rev" "$tmp/v2/" "$host:/data/mapr/src/v2/"
+# The files as they were stay in /data/mapr/src-before-<commit>.
+ssh "$host" "test -e /data/mapr/src-before-$rev || sudo cp -a /data/mapr/src/v2 /data/mapr/src-before-$rev"
+rsync -az --delete --exclude .env "$tmp/v2/" "$host:/data/mapr/src/v2/"
 ssh "$host" 'bash /data/mapr/src/v2/deploy/stbrn-studios/deploy.sh'
