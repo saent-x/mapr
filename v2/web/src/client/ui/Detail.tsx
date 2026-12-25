@@ -6,6 +6,7 @@ import { countries, countryName, place } from '../geo';
 import { ask, closeEvent, detail, now, retryDetail, selected, spot, spots, toast } from '../state';
 import { Bars, copy, EventRow, Severity, whereIs } from './bits';
 import { IconButton } from './icons';
+import { Note } from './Note';
 
 const FIRST = 8;
 
@@ -72,6 +73,7 @@ function Event({ e, full, related, failed }: { e: DeskEvent; full: MaprEvent | n
         )}
         <div class="m-meta">{[whereIs(e), p.point && coord(p.point), e.category && title(e.category)].filter(Boolean).join(' · ')}</div>
       </div>
+      {kept && <Note key={e.id} id={e.id} title={e.title} />}
       {e.summary && <p dir="auto">{e.summary}</p>}
       <dl class="m-stats">
         <div>
@@ -200,11 +202,8 @@ function Reports({ e }: { e: MaprEvent }) {
   );
 }
 
-/** facts.people and facts.orgs are [{ name, n }], most named first. */
-function names(v: unknown): string[] {
-  if (!Array.isArray(v)) return [];
-  return v.map((x: { name?: unknown }) => (typeof x?.name === 'string' ? x.name : '')).filter(Boolean).slice(0, 8);
-}
+/** facts.people and facts.orgs are lists of names. */
+const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x !== '').slice(0, 8) : []);
 
 function ReportRow({ s }: { s: EventSource }) {
   const url = safeUrl(s.url);

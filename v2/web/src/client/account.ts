@@ -5,7 +5,7 @@ import type { Alert, Cited, DeskEvent, MeResponse, Passkey, Report, ReportSummar
 import * as api from './api';
 import { fullDate, ms, plural, title as cap } from './format';
 import { byCountry, matches, parseQuery, targets, type Query } from './query';
-import { citedFrom, onLive, onMerged, onNew, reconnect, toast } from './state';
+import { citedFrom, count, needPlaces, onChange, onLive, onMerged, reconnect, toast } from './state';
 import { kept } from './store';
 
 export const me = signal<User | null>(null);
@@ -65,7 +65,7 @@ async function moveIn() {
   const [w, s] = [localWatches.value, localSaved.value];
   await Promise.allSettled([
     ...w.map(({ id: _i, created_at: _c, last_match_at: _l, ...input }) => api.post('/api/watches', input)),
-    ...s.map((x) => api.put(`/api/saved/${x.event.id}`, { note: x.note })),
+    ...s.map((x) => api.put(`/api/saved/${x.event.id}`, x.note ? { note: x.note } : undefined)),
   ]).then((done) => {
     // keep what did not arrive
     localWatches.value = w.filter((_, i) => done[i]!.status === 'rejected');
@@ -262,15 +262,19 @@ export const onAlert = (f: Told) => {
 };
 
 /** Signed out, this browser does the matching the server otherwise does. */
-function match(events: DeskEvent[]) {
+async function match(events: DeskEvent[], before: ReadonlyMap<number, DeskEvent>) {
   if (me.value || !localWatches.value.length) return;
+  // a watch on a city is only words until the city list is in
+  await needPlaces();
+  if (me.value) return;
   const have = new Set(localAlerts.value.map((a) => `${a.watch_id}:${a.event.id}`));
   const t = Date.now();
   const add: Alert[] = [];
   for (const w of localWatches.value) {
     if (!w.notify) continue;
     const since = ms(w.created_at);
-    const hits = watchMatches(w, events, t).filter((e) => ms(e.first_seen) > since && !have.has(`${w.id}:${e.id}`));
+    const matched = new Set(watchMatches(w, events.flatMap((e) => before.get(e.id) ?? []), t).map((e) => e.id));
+    const hits = watchMatches(w, events, t).filter((e) => ms(e.first_seen) > since && !matched.has(e.id) && !have.has(`${w.id}:${e.id}`));
     for (const event of hits) add.push({ id: uid(), watch_id: w.id, watch_name: w.name, event, created_at: new Date().toISOString(), read_at: null });
     if (hits.length) localWatches.value = localWatches.value.map((x) => (x.id === w.id ? { ...x, last_match_at: new Date().toISOString() } : x));
   }
@@ -278,7 +282,7 @@ function match(events: DeskEvent[]) {
   localAlerts.value = [...add, ...localAlerts.value].slice(0, 200);
   add.slice(0, 3).forEach(tell);
 }
-onNew(match);
+onChange((events, before) => void match(events, before));
 onLive({
   alert: (a) => {
     if (!me.value) return;
@@ -317,15 +321,32 @@ onMerged((was, event) => {
   localSaved.value = edit(localSaved.value);
   mySaved.value = edit(mySaved.value);
 });
-export async function toggleSaved(event: DeskEvent) {
-  const had = isSaved(event.id);
-  const edit = (all: SavedEvent[]): SavedEvent[] => (had ? all.filter((s) => s.event.id !== event.id) : [{ event, note: '', created_at: new Date().toISOString() }, ...all]);
+export const noteOn = (id: number) => saved.value.find((s) => s.event.id === id)?.note ?? '';
+export async function setNote(id: number, note: string) {
+  const edit = (all: SavedEvent[]) => all.map((s) => (s.event.id === id ? { ...s, note } : s));
+  if (!me.value) {
+    localSaved.value = edit(localSaved.value);
+    return;
+  }
+  const before = mySaved.value;
+  mySaved.value = edit(before);
+  try {
+    await api.put(`/api/saved/${id}`, { note });
+  } catch (e) {
+    mySaved.value = before;
+    oops(e, 'The note was not saved');
+  }
+}
+export async function toggleSaved(event: DeskEvent, note = '') {
+  const had = saved.value.find((s) => s.event.id === event.id);
+  const edit = (all: SavedEvent[]): SavedEvent[] => (had ? all.filter((s) => s.event.id !== event.id) : [{ event, note, created_at: new Date().toISOString() }, ...all]);
+  if (had?.note) toast('Removed with its note', { label: 'Undo', run: () => void toggleSaved(event, had.note) });
   if (!me.value) localSaved.value = edit(localSaved.value);
   else {
     const before = mySaved.value;
     mySaved.value = edit(before);
     try {
-      await (had ? api.del(`/api/saved/${event.id}`) : api.put(`/api/saved/${event.id}`));
+      await (had ? api.del(`/api/saved/${event.id}`) : api.put(`/api/saved/${event.id}`, note ? { note } : undefined));
     } catch (e) {
       mySaved.value = before;
       oops(e, 'The event was not saved');
@@ -355,7 +376,7 @@ export async function makeReport(q: Query, events: DeskEvent[], answer: { id: st
   }
   const rows = byCountry(events);
   const high = events.filter((e) => (e.severity ?? 0) >= 3).length;
-  const plain = `${plural(events.length, 'event')} in ${plural(rows.length, 'country', 'countries')} by ${fullDate(Date.now())}, ${high} rated high or critical.`;
+  const plain = `${count(events.length)} ${events.length === 1 ? 'event' : 'events'} in ${plural(rows.length, 'country', 'countries')} by ${fullDate(Date.now())}, ${high} rated high or critical.`;
   const report: Report = { id: uid(), title: cap(q.text), question: q.text, created_at: new Date().toISOString(), text: answer?.text ?? plain, events: answer?.events ?? events.slice(0, 30).map(citedFrom) };
   localReports.value = [report, ...localReports.value].slice(0, 50);
   return report.id;

@@ -431,7 +431,9 @@ export class MapView {
       this.lost = false;
       this.stale = { marks: true, labels: true, world: true, tints: true, heat: true };
       this.sunAt = 0;
-      this.resize();
+      // the size is the same as before, but the new renderer has not been told
+      this.renderer.resize(this.cam.w, this.cam.h, Math.min(2, devicePixelRatio || 1));
+      this.wake();
     });
     document.addEventListener('visibilitychange', this.onVisible);
   }
@@ -856,12 +858,6 @@ export class MapView {
     for (const t of this.tips.values()) t.alt = (this.stemHeights.get(t.key) ?? 0) * k;
     const show = this.layers.labels;
     this.labels.layout(this.cam, this.pads, show && this.layers.events ? this.ordered : this.ordered.filter((m) => m.kind === 'focus'), show ? this.names : [], this.scene.callouts, this.tips);
-  }
-
-  /** The current picture, for a report. */
-  picture(): string {
-    this.frame(performance.now() + 1000);
-    return this.canvas.toDataURL('image/png');
   }
 
   destroy() {

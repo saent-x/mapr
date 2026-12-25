@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { countryInText, fold, place, placeName, setPlaces } from '../src/client/geo';
 import rows from '../src/client/geo/places.json';
-import { byCountry, matches, parseQuery, targets, without } from '../src/client/query';
+import { byCountry, followsUp, matches, parseQuery, targets, without } from '../src/client/query';
 import type { DeskEvent } from '../src/types';
 
 const now = Date.parse('2026-11-22T01:00:00Z');
@@ -134,3 +134,17 @@ describe('matching events', () => {
 });
 
 it('folds accents and case', () => expect(fold('Türkiye')).toBe('turkiye'));
+
+describe('follow-ups', () => {
+  it('leans on the last answer only when the question points back', () => {
+    for (const q of ['Why?', 'And in Khartoum?', 'What about Sudan?', 'How many died there?', 'Who is behind it?', 'Did they respond this week?']) expect(followsUp(parseQuery(q)), q).toBe(true);
+    for (const q of ['What happened in Jakarta?', 'Are there protests in France?', 'Is there unrest this week?', 'What is the biggest story today?', 'When did they attack Kyiv?']) expect(followsUp(parseQuery(q)), q).toBe(false);
+  });
+
+  it('names every country of a region', () => {
+    const sahel = targets(parseQuery('attacks in the Sahel'));
+    expect(sahel).toEqual(expect.arrayContaining(['ML', 'NE', 'BF', 'TD']));
+    expect(sahel.length).toBeLessThanOrEqual(120);
+    for (const r of ['africa', 'europe', 'asia']) expect(targets(parseQuery(`news in ${r}`)).length).toBeLessThanOrEqual(120);
+  });
+});

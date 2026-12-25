@@ -1,10 +1,10 @@
 import type { Signal } from '@preact/signals';
 import type { JSX } from 'preact';
 import type { DeskEvent } from '../../types';
-import { buckets, HOUR, ms, num, title } from '../format';
+import { buckets, HOUR, ms, title } from '../format';
 import type { Layer } from '../map/view';
 import { CATEGORIES, SEVERITIES, spanLabel } from '../query';
-import { cats, filtered, follow, forCats, forSevs, hours, HOURS, layers, layersOpen, now, pastLoading, phone, query, sevs, windowHours } from '../state';
+import { cats, count, filtered, follow, forCats, forSevs, hours, HOURS, layers, layersOpen, now, pastLoading, phone, query, sevs, windowHours } from '../state';
 import { clearFilters } from './Feed';
 
 const flip = <T,>(s: Signal<ReadonlySet<T>>, v: T) => {
@@ -76,7 +76,7 @@ export function LayersPanel() {
                 <button key={c} type="button" class="m-rowbtn" aria-pressed={cats.value.has(c)} data-dim={cats.value.size > 0 && !cats.value.has(c) ? '' : undefined} onClick={() => flip(cats, c)}>
                   <span>{title(c)}</span>
                   <Spark events={events} />
-                  <b>{num(events.length)}</b>
+                  <b>{count(events.length)}</b>
                 </button>
               ))}
             </div>
@@ -89,7 +89,7 @@ export function LayersPanel() {
                   <i class="m-meter">
                     {bySev[s]! > 0 && <i style={{ width: `${(bySev[s]! / Math.max(1, ...bySev)) * 100}%` }} />}
                   </i>
-                  <b>{num(bySev[s]!)}</b>
+                  <b>{count(bySev[s]!)}</b>
                 </button>
               ),
             )}

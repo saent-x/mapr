@@ -3,11 +3,11 @@ import { batch, computed, effect, signal } from '@preact/signals';
 import type { Cited, DeskEvent, ErrorCode, EventResponse, EventsResponse, HistoryResponse, LiveMessage, MaprEvent, SearchResponse } from '../types';
 import { isFresh } from '../window';
 import * as api from './api';
-import { byRecent, byWeight, HOUR, ms, plural } from './format';
-import { countries, countryName, place } from './geo';
+import { byRecent, byWeight, HOUR, ms, num, plural } from './format';
+import { countries, countryName, loadPlaces, place, type Place } from './geo';
 import type { Flow, Layers, Mark, Mode, Scene } from './map/view';
 import type { Callout } from './map/labels';
-import { byCountry, matches, parseQuery, type Query } from './query';
+import { byCountry, matches, parseQuery, targets, type Query } from './query';
 import { go, mapPath, route } from './router';
 import { kept } from './store';
 
@@ -46,10 +46,10 @@ export const freshId = signal<number | null>(null);
 /** Rows that arrived while the desk was open, to flash once. */
 export const arrived = signal<ReadonlySet<number>>(new Set());
 
-type Listener = (events: DeskEvent[]) => void;
+type Listener = (events: DeskEvent[], before: ReadonlyMap<number, DeskEvent>) => void;
 const listeners = new Set<Listener>();
-/** Called with events that were not here before; `watches.ts` checks them. */
-export const onNew = (f: Listener) => {
+/** Called with events that are new or changed, and the desk as it was: a watch may match only once a headline is translated. */
+export const onChange = (f: Listener) => {
   listeners.add(f);
 };
 
@@ -63,17 +63,27 @@ function apply(upsert: DeskEvent[], remove: number[], flash: boolean) {
     if (e && isFresh(e, t)) gone.add(id);
     next.delete(id);
   }
+  const before = live.value;
   const added: DeskEvent[] = [];
+  const changed: DeskEvent[] = [];
   for (const e of upsert) {
-    if (!next.has(e.id)) added.push(e);
+    const had = before.get(e.id);
+    if (!had) added.push(e);
+    if (had?.updated_at !== e.updated_at) changed.push(e);
     next.set(e.id, e);
   }
-  for (const [id, e] of next) if (!isFresh(e, t)) next.delete(id);
-  const stay = (e: DeskEvent) => !gone.has(e.id);
+  /** A desk left open for days: what leaves the 24 hours goes on in the longer list. */
+  const aged = new Map<number, DeskEvent>();
+  for (const [id, e] of next)
+    if (!isFresh(e, t)) {
+      next.delete(id);
+      aged.set(id, e);
+    }
+  const stay = (e: DeskEvent) => !gone.has(e.id) && !aged.has(e.id);
   batch(() => {
     live.value = next;
-    if (gone.size && past.value) past.value = { ...past.value, events: past.value.events.filter(stay) };
-    if (gone.size) found.value = { ...found.value, events: found.value.events.filter(stay) };
+    if ((gone.size || aged.size) && past.value) past.value = { ...past.value, events: [...past.value.events.filter(stay), ...aged.values()] };
+    if (gone.size) found.value = { ...found.value, events: found.value.events.filter((e) => !gone.has(e.id)) };
     if (flash && added.length) {
       arrived.value = new Set(added.map((e) => e.id));
       freshId.value = added.reduce((a, b) => (ms(b.first_seen) > ms(a.first_seen) ? b : a)).id;
@@ -83,19 +93,27 @@ function apply(upsert: DeskEvent[], remove: number[], flash: boolean) {
       freshId.value = top?.id ?? null;
     }
   });
-  if (added.length) for (const f of listeners) f(added);
+  if (changed.length) for (const f of listeners) f(changed, before);
   // the open event left the desk: it became part of another one, or it is no longer relevant
   const open = selectedId.peek();
   if (open !== null && remove.includes(open)) loadDetail(open, true);
 }
 
 let seq = 0;
+/** The latest live messages. A snapshot can be older than some of them; those are put on top of it. */
+let recentLive: Array<Extract<LiveMessage, { type: 'events' }>> = [];
 async function load() {
   try {
     const body = await api.get<EventsResponse>('/api/events');
+    const all = new Map(body.events.map((e) => [e.id, e]));
     seq = body.seq;
-    const keep = new Set(body.events.map((e) => e.id));
-    apply(body.events, [...live.value.keys()].filter((id) => !keep.has(id)), false);
+    for (const m of recentLive) {
+      if (m.seq < body.seq) continue;
+      for (const id of m.remove) all.delete(id);
+      for (const e of m.upsert) all.set(e.id, e);
+      seq = m.seq;
+    }
+    apply([...all.values()], [...live.value.keys()].filter((id) => !all.has(id)), false);
     loaded.value = 'ready';
   } catch {
     if (loaded.value !== 'ready') loaded.value = 'failed';
@@ -139,8 +157,13 @@ function connect() {
     }
     if (msg.type === 'events') {
       seq = msg.seq;
+      recentLive = [...recentLive.slice(-49), msg];
       apply(msg.upsert, msg.remove, true);
-    } else if (msg.type === 'reload') void load();
+    } else if (msg.type === 'reload') {
+      // the hub may count from the start again, so what came before cannot be compared
+      recentLive = [];
+      void load();
+    }
     else if (msg.type === 'alert') onAlert(msg.alert);
   };
   ws.onclose = (e) => {
@@ -178,8 +201,17 @@ effect(() => {
   if (r.page === 'map') mapRoute.value = { q: r.q, id: r.id === null ? null : Number(r.id) };
 });
 const text = computed(() => mapRoute.value.q);
-/** Bumped once the city list is in, since it changes what a question means. */
-export const placesReady = signal(0);
+/** The city list is in, or will not come. It changes what a question means. */
+export const placesReady = signal(false);
+let places: Promise<Place[]> | null = null;
+/** Fetch the city list, once: when the page is idle, or as soon as a question needs it. */
+export const needPlaces = () =>
+  (places ??= loadPlaces()
+    .catch(() => [])
+    .then((all) => {
+      placesReady.value = true;
+      return all;
+    }));
 export const query = computed<Query | null>(() => {
   placesReady.value;
   return text.value ? parseQuery(text.value) : null;
@@ -212,16 +244,31 @@ export const filtered = computed(() => cats.value.size > 0 || sevs.value.size > 
 
 export const windowHours = computed(() => query.value?.hours ?? hours.value);
 
+let wanted = 0;
 effect(() => {
   const days = Math.ceil(windowHours.value / 24);
-  if (days <= 1 || (past.peek()?.days ?? 0) >= days) return;
+  const have = past.peek();
+  wanted = days;
+  // a longer list serves a shorter window too, unless events were left out of it
+  if (days <= 1 || have?.days === days || (have && have.days > days && !have.truncated)) {
+    pastLoading.value = false;
+    return;
+  }
   pastLoading.value = true;
   api
     .get<HistoryResponse>(`/api/history?days=${days}`)
-    .then((r) => (past.value = { days, ...r }))
-    .catch(() => toast('Older events did not load'))
-    .finally(() => (pastLoading.value = false));
+    .then((r) => {
+      // replies can cross; one for another window must not replace the one that is asked for
+      if (days === wanted || (days > wanted && !past.value)) past.value = { days, ...r };
+    })
+    .catch(() => days === wanted && toast('Older events did not load'))
+    .finally(() => {
+      if (days === wanted) pastLoading.value = false;
+    });
 });
+/** The window holds more events than the server sends, so what is counted here is a minimum. */
+const partial = computed(() => windowHours.value > 24 && past.value?.truncated === true);
+export const count = (n: number) => `${num(n)}${partial.value && n ? '+' : ''}`;
 
 // free words: ask the server's search too, which knows meaning and other languages
 effect(() => {
@@ -229,7 +276,7 @@ effect(() => {
   if (!q || !q.words.length) return;
   const ctl = new AbortController();
   const p = new URLSearchParams({ q: q.text, limit: '60', hours: String(Math.max(24, windowHours.value)) });
-  const only = [...q.countries, ...(q.place ? [q.place.a2] : [])];
+  const only = targets(q);
   if (only.length) p.set('country', only.join(','));
   if (q.categories.size) p.set('category', [...q.categories].join(','));
   if (q.minSeverity) p.set('min_severity', String(q.minSeverity));
