@@ -1,42 +1,28 @@
-# Logs
-logs
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
+# Dependencies and build output
+node_modules/
+dist/
+.wrangler/
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
 
-node_modules
-dist
-dist-ssr
-*.local
-.cline
-bun.lock
-
-# Editor directories and files
-.vscode/*
-!.vscode/extensions.json
-.idea
-.DS_Store
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
+# Secrets and local settings
 .env
-.superpowers/
-.deepseek/
-.factory/mission-scratch/
+.env.*
+!.env.example
+.dev.vars
+*.local
 
-# Build artifacts
-ingestor/target/
-
-# Agent / scratch dirs
+# Logs and scratch
+*.log
 tmp/
+
+# Editors, agents and OS files
+.vscode/
+.idea/
 .claude/
 .codex/
-
-# SQLite runtime sidecar files
-data/*.db-shm
-data/*.db-wal
+*.sw?
+.DS_Store

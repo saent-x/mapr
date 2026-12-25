@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [server, web, embedder, deploy]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        if: matrix.part == 'server' || matrix.part == 'web'
+        with:
+          node-version-file: .nvmrc
+      - run: corepack enable
+        if: matrix.part == 'server' || matrix.part == 'web'
+
+      - uses: actions/setup-python@v7
+        if: matrix.part == 'embedder'
+        with:
+          python-version: "3.12"
+
+      - run: scripts/check.sh ${{ matrix.part }}
