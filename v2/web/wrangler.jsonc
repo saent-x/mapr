@@ -35,7 +35,7 @@
 
   // Per caller, per minute. The daily quotas are in src/quota.ts.
   "ratelimits": [
-    { "name": "RL_API", "namespace_id": "4101", "simple": { "limit": 120, "period": 60 } },
+    { "name": "RL_API", "namespace_id": "4101", "simple": { "limit": 300, "period": 60 } },
     { "name": "RL_AUTH", "namespace_id": "4102", "simple": { "limit": 20, "period": 60 } },
     { "name": "RL_ASK", "namespace_id": "4103", "simple": { "limit": 8, "period": 60 } }
   ],
