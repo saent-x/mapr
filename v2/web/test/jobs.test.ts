@@ -30,6 +30,20 @@ describe('watches made of filters', () => {
     expect((await alertsOf(b)).map((a) => a.event.id).sort()).toEqual([1, 2]);
   });
 
+  it('keep alerts and saved events up to date as the story develops', async () => {
+    const b = new Browser();
+    await b.signUp();
+    await b.call('POST', '/api/watches', { query: 'Ukraine', countries: ['UA'] });
+    let page = [live(1, { title: 'Вибух у Харкові' }), live(2)];
+    ingestServer({ '/v1/events': () => eventsPage(page), '/v1/pins': () => new Response(null, { status: 204 }) });
+    await tick(env, Date.now());
+    await b.call('PUT', '/api/saved/1', { note: 'mine' });
+    page = [live(1, { title: 'Explosion in Kharkiv', title_original: 'Вибух у Харкові' })];
+    await tick(env, Date.now());
+    expect((await alertsOf(b)).map((a) => a.event.title).sort()).toEqual(['Event 2', 'Explosion in Kharkiv']);
+    expect((await b.call<any>('GET', '/api/saved')).body.saved).toMatchObject([{ note: 'mine', event: { id: 1, title: 'Explosion in Kharkiv' } }]);
+  });
+
   it('alert on the next round when the first could not be stored', async () => {
     const b = new Browser();
     await b.signUp();

@@ -79,6 +79,7 @@ CREATE TABLE alerts (
   UNIQUE (watch_id, event_id)
 );
 CREATE INDEX alerts_user ON alerts (user_id, created_at DESC);
+CREATE INDEX alerts_event ON alerts (event_id);
 CREATE INDEX alerts_unpushed ON alerts (created_at) WHERE pushed = 0;
 
 -- Browsers to notify. Each ends with the session that turned it on.

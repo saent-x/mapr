@@ -12,7 +12,7 @@ Two layers. The desk talks to the Worker on `mapr.stbrn.studio` (part B). The Wo
 | `MaprEvent` | One event in full | `DeskEvent` plus `facts`, `sources`, `pinned` and `triaged_at` |
 | `Cited` | Answers, briefs, reports | A short copy with up to three sources. It is stored with the text, so it outlives the event. |
 
-`title` is the English headline. `title_original` is the outlet's own, when the two differ.
+`title` is the English headline, a few minutes after an event appears. Until then it is the outlet's own. `title_original` is the outlet's own when the two differ. An event is sent again when its headline, summary or place arrives.
 
 ## A. Ingest server, private
 
@@ -25,6 +25,7 @@ Every request carries `Authorization: Bearer <INGEST_TOKEN>`.
 | `GET /v1/search?q=&country=&category=&min_severity=&since=&until=&changed_since=&limit=&sources=` | `{ events }`, best first, over 30 days. `score` is the cosine similarity, 0 to 1. `sources=N` adds the newest N sources from different outlets. |
 | `GET /v1/history?since=&until=&min_severity=&limit=` | `{ events: DeskEvent[], truncated }`. The heaviest `limit` events, oldest first. |
 | `GET /v1/sources` | `{ sources: SourceInfo[] }` |
+| `GET /v1/status` | How the server is doing: last article and event, feeds by state, queue, AI use. For people, the Worker does not call it. |
 | `PUT /v1/pins/:id`, `DELETE /v1/pins/:id` | 204. A pinned event is kept past 30 days. |
 
 All but `/v1/events` return only events with `relevant = true`.
