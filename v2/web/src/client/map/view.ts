@@ -831,7 +831,7 @@ export class MapView {
         const u = ((now / 5200 + b.off) % 1) * (b.pts.length - 1);
         const [i, f] = [Math.floor(u), u % 1];
         const [p, q] = [b.pts[i]!, b.pts[Math.min(i + 1, b.pts.length - 1)]!];
-        if (Math.abs(p[0] - q[0]) > 3) continue;
+        if (Math.abs(p[0] - q[0]) > 3 || (this.cam.flat > 0.5 && Math.abs(p[1]) > 1.26)) continue;
         out.push(p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f, p[2] + (q[2] - p[2]) * f, ...this.palette.signal, 1, 2, DISC);
       }
       lively ||= this.beads.length > 0;

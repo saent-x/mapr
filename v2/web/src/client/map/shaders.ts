@@ -139,7 +139,7 @@ in vec2 aCorner;     // end 0..1, side -1..1
 in vec3 aA, aB;      // lon, lat, altitude
 in vec4 aInk;        // tint over uInk, alpha
 in float aWide;      // width over uWide
-uniform float uAlt, uWide, uLocal, uInstanced, uGrow;
+uniform float uAlt, uWide, uLocal, uInstanced, uGrow, uPolar;
 uniform vec4 uInk;
 out vec4 vInk;
 out float vSide, vHalf, vSeen, vRun;
@@ -161,6 +161,8 @@ void main() {
   float cap = min(w * 0.35, 0.75);
   vec2 p = mix(s0, s1, aCorner.x) + vec2(-dir.y, dir.x) * aCorner.y * grow + dir * (aCorner.x * 2.0 - 1.0) * cap;
   vInk = uInstanced > 0.5 ? aInk : uInk;
+  // on the sheet a way over the pole would run along the top edge: it fades out there and comes back where it leaves
+  vInk.a *= 1.0 - uPolar * smoothstep(1.2, 1.32, abs(mix(aA.y, aB.y, aCorner.x)));
   vSide = aCorner.y * grow;
   vHalf = w * 0.5;
   vSeen = mix(sa, sb, aCorner.x);

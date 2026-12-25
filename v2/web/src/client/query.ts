@@ -183,7 +183,6 @@ export function matches(q: Query, e: DeskEvent, now: number, found?: ReadonlySet
   return true;
 }
 
-/** Where the question points: its countries, or every country of its region. */
 /** Whether a question leans on the one before it: "And in Khartoum?", "How many died there?", "Why?". */
 export function followsUp(q: Query): boolean {
   if (/^(?:and|but|so|then|also|why|how so|(?:what|how) about|which of|who else|what else|anything else)\b/i.test(q.text)) return true;

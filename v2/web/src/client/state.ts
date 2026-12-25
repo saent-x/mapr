@@ -457,7 +457,7 @@ export const spots = computed(() => {
   const of = new Map<number, string>();
   const list = [...base.value];
   const sel = selected.value;
-  if (sel && !list.some((e) => e.id === sel.id)) list.push(sel);
+  for (const e of sel ? [sel, ...quoted.value] : quoted.value) if (!list.some((x) => x.id === e.id)) list.push(e);
   for (const e of list) {
     const p = place(e);
     const at = p.point ?? (p.country ? countries.get(p.country)?.at : undefined);
@@ -490,6 +490,21 @@ export const answer = signal<Answer | null>(null);
 
 /** Event ids a text cites as [id], in order. */
 export const citedIds = (t: string) => [...new Set([...t.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))];
+
+const citedNow = computed(() => citedIds(answer.value?.text ?? '').join());
+const told = computed(() => answer.value?.events);
+/** What the answer cites from outside the window. The map shows it as well, so that every number in the text has its place. */
+const quoted = computed<DeskEvent[]>(() => {
+  if (!query.value || !citedNow.value) return [];
+  const here = new Set(base.value.map((e) => e.id));
+  const copies = new Map((told.value ?? []).map((e) => [e.id, e]));
+  return citedNow.value.split(',').flatMap((x) => {
+    const id = Number(x);
+    const copy = copies.get(id);
+    const e = lookup(id) ?? (copy && fromCited(copy));
+    return e && !here.has(id) && inSevs(e) && inCats(e) ? [e] : [];
+  });
+});
 
 const NUMBERED = 8;
 /** One numbering for the panel and the map: what the answer cites first, then the top matches. */
@@ -559,7 +574,7 @@ export const scene = computed<Scene>(() => {
   const sel = selected.value;
   const focus = (sel && of.get(sel.id)) ?? spot.value;
   const time = replay.value?.t ?? null;
-  const hits = q ? new Set(shown.value.map((e) => of.get(e.id))) : null;
+  const hits = q ? new Set([...matchedIds.value].map((id) => of.get(id))) : null;
   const span = (windowHours.value * HOUR) / 10;
   const marks: Mark[] = [];
   for (const s of all.values()) {
@@ -589,7 +604,8 @@ export const scene = computed<Scene>(() => {
   const fresh = !q && time === null && freshId.value !== null ? of.get(freshId.value) ?? null : null;
   return { marks, flows, fresh, focus: focus ?? null, callouts: callouts.value, tint: answerTint.value, asked: !!q, time };
 });
-const matchedIds = computed(() => new Set(shown.value.map((e) => e.id)));
+/** The question's events, what the answer cites included. */
+export const matchedIds = computed(() => new Set([...shown.value, ...quoted.value].map((e) => e.id)));
 
 /** The event a list's pointer rests on, ringed on the map. */
 export const pointed = signal<number | null>(null);
@@ -611,4 +627,10 @@ export function toast(message: string, action?: Toast['action']) {
 
 export const citedFrom = (e: DeskEvent): Cited => ({
   id: e.id, title: e.title, place: e.place, country: e.country, severity: e.severity, category: e.category, last_seen: e.last_seen, source_count: e.source_count, sources: [],
+  lat: e.lat, lon: e.lon, geo_precision: e.geo_precision ?? null,
+});
+/** The desk's shape of a cited event. */
+export const fromCited = (c: Cited): DeskEvent => ({
+  ...c, lat: c.lat ?? null, lon: c.lon ?? null, summary: null, first_seen: c.last_seen, updated_at: c.last_seen,
+  severity_conf: null, relevant: true, relevance_conf: null, article_count: c.source_count, regions: [],
 });

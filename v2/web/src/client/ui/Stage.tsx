@@ -43,8 +43,7 @@ function pick(key: string) {
   if (!at) return;
   hover.value = null;
   const q = s.query.value;
-  const ids = new Set(s.shown.value.map((e) => e.id));
-  const mine = q ? at.events.filter((e) => ids.has(e.id)) : at.events;
+  const mine = q ? at.events.filter((e) => s.matchedIds.value.has(e.id)) : at.events;
   const list = mine.length ? mine : at.events;
   if (list.length === 1) {
     s.spot.value = null;

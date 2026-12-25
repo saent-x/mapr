@@ -77,11 +77,11 @@ function Event({ e, full, related, failed }: { e: DeskEvent; full: MaprEvent | n
       {e.summary && <p dir="auto">{e.summary}</p>}
       <dl class="m-stats">
         <div>
-          <dt>sources</dt>
+          <dt>{e.source_count === 1 ? 'source' : 'sources'}</dt>
           <dd>{num(e.source_count)}</dd>
         </div>
         <div>
-          <dt>reports</dt>
+          <dt>{e.article_count === 1 ? 'report' : 'reports'}</dt>
           <dd>{num(e.article_count)}</dd>
         </div>
         <div>
