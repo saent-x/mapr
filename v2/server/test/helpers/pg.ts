@@ -5,7 +5,7 @@ import path from 'node:path';
 import pg from 'pg';
 
 export const MIGRATIONS_DIR = path.resolve(import.meta.dirname, '../../../db/migrations');
-const IMAGE = process.env.TEST_PARADEDB_IMAGE ?? 'paradedb/paradedb:latest';
+const IMAGE = process.env.TEST_PARADEDB_IMAGE ?? 'paradedb/paradedb:0.26.3-pg18'; // the tag production pins
 
 export function dockerAvailable(): boolean {
   if (process.env.TEST_DATABASE_URL) return true;

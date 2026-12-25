@@ -1,102 +1,78 @@
-// Triage jobs. The model call (Clef-flash, jobs/clef.ts) implements `Triager`
-// and is registered in main.ts only when Workers AI credentials are set; until
-// then triage jobs wait in the queue instead of being run by a stub and lost.
+// Triage jobs: load the event, ask the model (triage/clef.ts), and for what is relevant queue the
+// work that makes it presentable. Registered only when Workers AI credentials are set; until then
+// the jobs wait in the queue.
 
-import type { Queryable } from '../db.js';
-import type { JobHandler } from './runner.js';
-
-export interface TriageSource {
-  sourceId: number;
-  source: string;
-  url: string;
-  title: string;
-  publishedAt: Date | null;
-  span: string | null;
-}
+import { touchEvent, type Queryable } from '../db.js';
+import { enqueueGeocode, enqueueWrite, type EventJob } from '../jobs/queue.js';
+import type { JobHandler } from '../jobs/runner.js';
 
 export interface TriageEvent {
   id: number;
   title: string;
-  summary: string | null;
-  firstSeen: Date;
-  lastSeen: Date;
   sourceCount: number;
-  articleCount: number;
-  /** Distinct-source count this job was enqueued for (1, 3 or 6). */
-  milestone: number;
-  sources: TriageSource[];
+  /** Best guess that the answer is "relevant": the learned prior, or 1 once Clef has said so. */
+  pRelevant: number | null;
+  sources: Array<{ title: string; span: string | null }>;
+}
+
+export interface TriageResult {
+  relevant: boolean;
+  relevanceConf: number;
+  /** The rest is only asked about relevant events. */
+  category: string | null;
+  severity: number | null; // 1..4
+  severityConf: number | null;
 }
 
 export interface Triager {
-  /** Must record neurons spent (recordNeurons) and write results to the event. Throw to retry. */
-  triageEvent(event: TriageEvent): Promise<void>;
+  /** Must record the neurons it spent (recordNeurons). Throw to retry. */
+  triage(event: TriageEvent): Promise<TriageResult>;
 }
 
-export interface TriagePayload {
-  event_id: number;
-  n: number;
+/** Outlets whose words the model reads: the newest report of each. */
+const MAX_SOURCES = 8;
+
+/** The event as the model reads it, or null when it is gone or no longer news. */
+export async function loadTriageEvent(q: Queryable, eventId: number, maxAgeHours: number): Promise<TriageEvent | null> {
+  const e = await q.query<{ title: string; source_count: number; p_relevant: number | null }>(
+    `SELECT coalesce(title_original, title) AS title, source_count, CASE WHEN relevant THEN 1 ELSE p_relevant END AS p_relevant
+     FROM events
+     WHERE id = $1 AND last_seen > now() - make_interval(hours => $2)`,
+    [eventId, maxAgeHours],
+  );
+  if (!e.rows[0]) return null;
+  const s = await q.query<{ title: string; span: string | null }>(
+    `SELECT title, span FROM (
+       SELECT DISTINCT ON (es.outlet) es.title, es.span, es.published_at
+       FROM event_sources es
+       WHERE es.event_id = $1
+       ORDER BY es.outlet, es.published_at DESC NULLS LAST) newest
+     ORDER BY published_at DESC NULLS LAST LIMIT $2`,
+    [eventId, MAX_SOURCES],
+  );
+  const ev = e.rows[0];
+  return { id: eventId, title: ev.title, sourceCount: ev.source_count, pRelevant: ev.p_relevant, sources: s.rows };
 }
 
-export async function loadTriageEvent(q: Queryable, eventId: number, milestone: number): Promise<TriageEvent | null> {
-  const e = await q.query(
-    `SELECT id, title, summary, first_seen, last_seen, source_count, article_count FROM events WHERE id = $1`,
-    [eventId],
-  );
-  const row = e.rows[0];
-  if (!row) return null;
-  const s = await q.query(
-    `SELECT es.source_id, s.name, es.url, es.title, es.published_at, es.span
-     FROM event_sources es JOIN sources s ON s.id = es.source_id
-     WHERE es.event_id = $1 ORDER BY es.published_at NULLS LAST, es.url`,
-    [eventId],
-  );
+export function triageHandler(q: Queryable, triager: Triager, maxAgeHours: number): JobHandler {
   return {
-    id: Number(row.id),
-    title: row.title,
-    summary: row.summary,
-    firstSeen: row.first_seen,
-    lastSeen: row.last_seen,
-    sourceCount: row.source_count,
-    articleCount: row.article_count,
-    milestone,
-    sources: s.rows.map((r) => ({
-      sourceId: r.source_id,
-      source: r.name,
-      url: r.url,
-      title: r.title,
-      publishedAt: r.published_at,
-      span: r.span,
-    })),
+    kind: 'triage',
+    async run(job) {
+      const id = Number((job.payload as EventJob).event_id);
+      const ev = await loadTriageEvent(q, id, maxAgeHours);
+      if (!ev) return;
+      const r = await triager.triage(ev);
+      const before = await q.query<{ geocoded_at: Date | null; written_at: Date | null }>(
+        `UPDATE events SET relevant = $2, relevance_conf = $3, category = $4, severity = $5, severity_conf = $6,
+           triaged_at = now(), triaged_sources = $7
+         WHERE id = $1 RETURNING geocoded_at, written_at`,
+        [id, r.relevant, r.relevanceConf, r.category, r.severity, r.severityConf, ev.sourceCount],
+      );
+      if (!before.rows[0]) return;
+      await touchEvent(q, id);
+      if (!r.relevant) return;
+      if (!before.rows[0].geocoded_at) await enqueueGeocode(q, id, ev.sourceCount);
+      if (!before.rows[0].written_at) await enqueueWrite(q, id, ev.sourceCount, r.severity ?? 1);
+    },
   };
-}
-
-/**
- * Delete queued triage jobs whose event is gone or past the triage window. Newest-first claiming
- * means these may never be reached; they would only be skipped when claimed anyway.
- */
-export async function dropAgedTriageJobs(q: Queryable, maxAgeHours = 48): Promise<number> {
-  const r = await q.query(
-    `DELETE FROM jobs j
-     WHERE j.kind IN ('triage', 're-triage') AND j.locked_at IS NULL
-       AND NOT EXISTS (
-         SELECT 1 FROM events e
-         WHERE e.id = (j.payload->>'event_id')::bigint AND e.first_seen > now() - make_interval(hours => $1))`,
-    [maxAgeHours],
-  );
-  return r.rowCount ?? 0;
-}
-
-export function triageHandlers(q: Queryable, triager: Triager, maxAgeHours = 48): JobHandler[] {
-  const run: JobHandler['run'] = async (job) => {
-    const p = job.payload as TriagePayload;
-    const ev = await loadTriageEvent(q, Number(p.event_id), Number(p.n));
-    if (!ev) return; // event expired or deleted: nothing left to triage
-    // A job can wait days behind the budget gate; by then the event is past the triage window.
-    if (Date.now() - new Date(ev.firstSeen).getTime() > maxAgeHours * 3_600_000) return;
-    await triager.triageEvent(ev);
-  };
-  return [
-    { kind: 'triage', ai: true, run },
-    { kind: 're-triage', ai: true, run },
-  ];
 }

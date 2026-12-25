@@ -1,8 +1,12 @@
+// Feed polling. Each feed has its own pace: busy ones are read every ten minutes, quiet ones hourly,
+// and a failing one is left alone for longer each time, up to a day.
+
 import { createHash } from 'node:crypto';
 import type { Db } from '../db.js';
-import { FeedParseError, parseFeed } from '../feeds/parse.js';
+import { gdeltUrl, parseGdelt } from '../feeds/gdelt.js';
+import { FeedParseError, parseFeed, type ParsedItem } from '../feeds/parse.js';
 import type { Logger } from '../log.js';
-import { decodeBody, fetchFeed, type FetchOptions } from '../net/fetcher.js';
+import { decodeBody, FetchError, fetchFeed, type FetchOptions, type FetchResult } from '../net/fetcher.js';
 import { forEachLimit } from '../util/pool.js';
 import { storeItems } from './store.js';
 
@@ -12,17 +16,10 @@ export interface PollConfig {
   maxBodyBytes: number;
   maxRedirects: number;
   userAgent: string;
-  failSkipThreshold: number;
-  reprobeHours: number;
 }
 
 export interface PollSummary {
-  startedAt: string;
-  finishedAt: string;
-  sources: number;
-  ok: number;
-  notModified: number;
-  unchanged: number;
+  polled: number;
   failed: number;
   newArticles: number;
 }
@@ -31,10 +28,14 @@ interface SourceRow {
   id: number;
   name: string;
   url: string;
+  kind: 'rss' | 'gdelt';
   etag: string | null;
   last_modified: string | null;
+  last_ok_at: Date | null;
   fail_count: number;
   body_hash: string | null;
+  interval_min: number | null;
+  plain_headers: boolean | null;
 }
 
 export interface PollDeps {
@@ -46,119 +47,147 @@ export interface PollDeps {
   fetchOverrides?: Partial<FetchOptions>;
 }
 
-/**
- * Sources due for a poll: enabled RSS feeds, except those auto-skipped after
- * `failSkipThreshold` consecutive failures, which are re-probed once every `reprobeHours`.
- * GDELT: TODO. The one gdelt source is seeded disabled. Its DOC API answers
- * with articles from thousands of domains under a single source id, which
- * would break source_count (distinct sources) and therefore the 3rd/6th-source
- * re-triage rule; supporting it needs per-domain pseudo-sources first.
- */
-export async function dueSources(db: Db, cfg: PollConfig): Promise<SourceRow[]> {
+export const MIN_INTERVAL = 10;
+export const MAX_INTERVAL = 60;
+const FIRST_INTERVAL = 30;
+const DAY = 24 * 60;
+/** Failures in a row after which a feed counts as down. */
+export const DOWN_AFTER = 4;
+
+/** Minutes to the next poll after one that worked, from the last interval and what it brought. */
+export function nextInterval(current: number | null, newItems: number): number {
+  const factor = newItems >= 3 ? 0.7 : newItems > 0 ? 1 : 1.25;
+  return Math.min(MAX_INTERVAL, Math.max(MIN_INTERVAL, (current ?? FIRST_INTERVAL) * factor));
+}
+
+/** Minutes to the next try after `failures` in a row: 30, 60, 120 ... a day; or longer if the site asks for it. */
+export function retryDelay(failures: number, retryAfterS = 0): number {
+  return Math.min(DAY, Math.max(FIRST_INTERVAL * 2 ** Math.min(10, failures - 1), retryAfterS / 60));
+}
+
+async function dueSources(db: Db): Promise<SourceRow[]> {
   const r = await db.query<SourceRow>(
-    `SELECT s.id, s.name, s.url, s.etag, s.last_modified, s.fail_count, p.body_hash
+    `SELECT s.id, s.name, s.url, s.kind, s.etag, s.last_modified, s.last_ok_at, s.fail_count, p.body_hash, p.interval_min, p.plain_headers
      FROM sources s LEFT JOIN source_polls p ON p.source_id = s.id
-     WHERE s.enabled AND s.kind = 'rss'
-       AND (s.fail_count < $1 OR p.last_attempt_at IS NULL OR p.last_attempt_at < now() - make_interval(hours => $2))
-     ORDER BY s.id`,
-    [cfg.failSkipThreshold, cfg.reprobeHours],
+     WHERE s.enabled AND (p.next_poll_at IS NULL OR p.next_poll_at <= now())
+     ORDER BY p.next_poll_at NULLS FIRST, s.id`,
   );
   return r.rows;
 }
 
-async function recordAttempt(db: Db, id: number, status: number | null, bodyHash: string | null, finalUrl: string | null) {
-  await db.query(
-    `INSERT INTO source_polls (source_id, last_attempt_at, last_status, body_hash, final_url)
-     VALUES ($1, now(), $2, $3, $4)
-     ON CONFLICT (source_id) DO UPDATE SET
-       last_attempt_at = now(),
-       last_status = EXCLUDED.last_status,
-       body_hash = COALESCE(EXCLUDED.body_hash, source_polls.body_hash),
-       final_url = COALESCE(EXCLUDED.final_url, source_polls.final_url)`,
-    [id, status, bodyHash, finalUrl],
-  );
-}
+/** Refusals that another set of request headers may get past. */
+const HEADER_REFUSALS = new Set([400, 403, 406, 415]);
 
-export async function pollSource(deps: PollDeps, s: SourceRow): Promise<{ outcome: 'ok' | 'not-modified' | 'unchanged' | 'failed'; inserted: number }> {
-  const { db, cfg, log } = deps;
-  const slog = log.child({ source_id: s.id, source: s.name });
-  try {
-    const res = await fetchFeed(s.url, {
+async function fetchSource(deps: PollDeps, s: SourceRow): Promise<{ res: FetchResult; plain: boolean }> {
+  const { cfg } = deps;
+  const plain = s.plain_headers ?? false;
+  const get = (plainHeaders: boolean) =>
+    fetchFeed(s.kind === 'gdelt' ? gdeltUrl(s.url) : s.url, {
       etag: s.etag,
       lastModified: s.last_modified,
       timeoutMs: cfg.timeoutMs,
       maxBytes: cfg.maxBodyBytes,
       maxRedirects: cfg.maxRedirects,
       userAgent: cfg.userAgent,
+      plainHeaders,
       ...(deps.signal ? { signal: deps.signal } : {}),
       ...deps.fetchOverrides,
     });
-    if (res.notModified) {
-      await db.query(
-        `UPDATE sources SET fail_count = 0, last_error = NULL, last_ok_at = now(),
-           etag = COALESCE($2, etag), last_modified = COALESCE($3, last_modified) WHERE id = $1`,
-        [s.id, res.etag ?? null, res.lastModified ?? null],
-      );
-      await recordAttempt(db, s.id, 304, null, res.finalUrl);
-      return { outcome: 'not-modified', inserted: 0 };
-    }
-    const body = res.body!;
-    const hash = createHash('sha256').update(body).digest('hex');
-    let inserted = 0;
-    let outcome: 'ok' | 'unchanged' = 'unchanged';
-    if (hash !== s.body_hash) {
-      const feed = parseFeed(decodeBody(body, res.contentType), res.finalUrl);
-      const stored = await storeItems(db, s.id, feed.items, {
-        preferHttps: new URL(res.finalUrl).protocol === 'https:',
-        lang: feed.lang,
-      });
-      inserted = stored.inserted;
-      outcome = 'ok';
-      if (feed.items.length === 0) slog.debug('feed has no items', { format: feed.format });
-    }
-    await db.query(
-      `UPDATE sources SET fail_count = 0, last_error = NULL, last_ok_at = now(), etag = $2, last_modified = $3 WHERE id = $1`,
-      [s.id, res.etag ?? null, res.lastModified ?? null],
-    );
-    await recordAttempt(db, s.id, res.status, hash, res.finalUrl);
-    if (s.fail_count > 0) slog.info('source recovered', { after_failures: s.fail_count });
-    return { outcome, inserted };
+  try {
+    return { res: await get(plain), plain };
   } catch (err) {
-    if (deps.signal?.aborted) return { outcome: 'failed', inserted: 0 };
-    const e = err as Error & { status?: number };
-    const msg = `${e.name === 'Error' ? '' : e.name + ': '}${e.message}`.slice(0, 500);
-    const r = await db.query<{ fail_count: number }>(
-      `UPDATE sources SET fail_count = fail_count + 1, last_error = $2 WHERE id = $1 RETURNING fail_count`,
-      [s.id, msg],
-    );
-    await recordAttempt(db, s.id, e.status ?? null, null, null);
-    const n = r.rows[0]?.fail_count ?? 0;
-    if (n === cfg.failSkipThreshold) {
-      slog.warn('source auto-skipped after consecutive failures; re-probing daily', { fail_count: n, err: msg });
-    } else {
-      slog[err instanceof FeedParseError ? 'warn' : 'info']('source poll failed', { fail_count: n, err: msg });
+    if (!(err instanceof FetchError) || !HEADER_REFUSALS.has(err.status ?? 0)) throw err;
+    try {
+      return { res: await get(!plain), plain: !plain };
+    } catch {
+      throw err;
     }
-    return { outcome: 'failed', inserted: 0 };
   }
 }
 
-export async function pollAll(deps: PollDeps): Promise<PollSummary> {
-  const startedAt = new Date().toISOString();
-  const sources = await dueSources(deps.db, deps.cfg);
-  const sum: PollSummary = { startedAt, finishedAt: '', sources: sources.length, ok: 0, notModified: 0, unchanged: 0, failed: 0, newArticles: 0 };
+/** An outlet without a feed we can read is followed through a Google News search of its site. */
+const isSiteSearch = (url: string) => /^https:\/\/news\.google\.com\/rss\/search\?q=site:/.test(url);
+
+function parse(s: SourceRow, res: FetchResult): { items: ParsedItem[]; lang: string | null } {
+  const text = decodeBody(res.body!, res.contentType);
+  if (s.kind === 'gdelt') return { items: parseGdelt(text), lang: null };
+  const feed = parseFeed(text, res.finalUrl);
+  return isSiteSearch(s.url) ? { ...feed, items: feed.items.map((it) => ({ ...it, outlet: null })) } : feed;
+}
+
+async function recordFailure(deps: PollDeps, s: SourceRow, err: unknown): Promise<void> {
+  const e = err as Error & { status?: number; retryAfterS?: number };
+  const msg = `${e.name === 'Error' ? '' : e.name + ': '}${e.message}`.slice(0, 500);
+  const n = s.fail_count + 1;
+  await deps.db.query('UPDATE sources SET fail_count = $2, last_error = $3 WHERE id = $1', [s.id, n, msg]);
+  await deps.db.query(
+    `INSERT INTO source_polls (source_id, last_attempt_at, last_status, next_poll_at)
+     VALUES ($1, now(), $2, now() + make_interval(mins => $3))
+     ON CONFLICT (source_id) DO UPDATE SET
+       last_attempt_at = now(), last_status = EXCLUDED.last_status, next_poll_at = EXCLUDED.next_poll_at`,
+    [s.id, e.status ?? null, Math.round(retryDelay(n, e.retryAfterS))],
+  );
+  const log = deps.log.child({ source_id: s.id, source: s.name });
+  if (n === DOWN_AFTER) log.warn('source is down', { failures: n, err: msg });
+  else log.debug('source poll failed', { failures: n, err: msg });
+}
+
+/** Poll one feed. Returns how many new articles it brought, or null when it failed. */
+export async function pollSource(deps: PollDeps, s: SourceRow): Promise<number | null> {
+  const { db, log } = deps;
+  let res: FetchResult;
+  let plain: boolean;
+  let hash = s.body_hash;
+  let feed: { items: ParsedItem[]; lang: string | null } | null = null;
+  try {
+    ({ res, plain } = await fetchSource(deps, s));
+    if (!res.notModified) {
+      hash = createHash('sha256').update(res.body!).digest('hex');
+      if (hash !== s.body_hash) feed = parse(s, res);
+    }
+  } catch (err) {
+    if (!deps.signal?.aborted) await recordFailure(deps, s, err);
+    return null;
+  }
+  const inserted = feed
+    ? await storeItems(db, s, feed.items, {
+        preferHttps: new URL(res.finalUrl).protocol === 'https:',
+        lang: feed.lang,
+        firstLook: s.last_ok_at === null,
+      })
+    : 0;
+  await db.query(
+    `UPDATE sources SET fail_count = 0, last_error = NULL, last_ok_at = now(), etag = $2, last_modified = $3 WHERE id = $1`,
+    [s.id, res.etag ?? (res.notModified ? s.etag : null), res.lastModified ?? (res.notModified ? s.last_modified : null)],
+  );
+  const interval = nextInterval(s.interval_min, inserted);
+  await db.query(
+    `INSERT INTO source_polls (source_id, last_attempt_at, last_status, body_hash, final_url, interval_min, next_poll_at, plain_headers)
+     VALUES ($1, now(), $2, $3, $4, $5, now() + make_interval(secs => $6), $7)
+     ON CONFLICT (source_id) DO UPDATE SET
+       last_attempt_at = now(), last_status = EXCLUDED.last_status, body_hash = EXCLUDED.body_hash, final_url = EXCLUDED.final_url,
+       interval_min = EXCLUDED.interval_min, next_poll_at = EXCLUDED.next_poll_at, plain_headers = EXCLUDED.plain_headers`,
+    [s.id, res.status, hash, res.finalUrl, interval, interval * 60, plain],
+  );
+  if (s.fail_count > 0) log.info('source recovered', { source_id: s.id, source: s.name, after_failures: s.fail_count });
+  return inserted;
+}
+
+/** Poll every feed that is due. */
+export async function pollDue(deps: PollDeps): Promise<PollSummary> {
+  const sources = await dueSources(deps.db);
+  const sum: PollSummary = { polled: sources.length, failed: 0, newArticles: 0 };
   await forEachLimit(sources, deps.cfg.concurrency, async (s) => {
     if (deps.signal?.aborted) return;
-    const r = await pollSource(deps, s).catch((err) => {
-      deps.log.error('poll crashed', { source_id: s.id, err });
-      return { outcome: 'failed' as const, inserted: 0 };
-    });
-    sum.newArticles += r.inserted;
-    if (r.outcome === 'ok') sum.ok++;
-    else if (r.outcome === 'not-modified') sum.notModified++;
-    else if (r.outcome === 'unchanged') sum.unchanged++;
-    else sum.failed++;
+    try {
+      const inserted = await pollSource(deps, s);
+      if (inserted === null) sum.failed++;
+      else sum.newArticles += inserted;
+    } catch (err) {
+      sum.failed++;
+      deps.log.error('poll crashed', { source_id: s.id, source: s.name, err });
+    }
   });
-  sum.finishedAt = new Date().toISOString();
-  deps.log.info('poll finished', { ...sum });
+  if (sum.polled) deps.log.info('polled', { ...sum });
   return sum;
 }

@@ -1,6 +1,6 @@
 import { XMLParser } from 'fast-xml-parser';
-import { parseFeedDate } from './dates.js';
-import { htmlToText, truncate } from './text.js';
+import { dateFromUrl, parseFeedDate } from './dates.js';
+import { htmlToText, postText, truncate } from './text.js';
 
 export type FeedFormat = 'rss2' | 'atom' | 'rdf';
 
@@ -11,6 +11,8 @@ export interface ParsedItem {
   publishedAt: Date | null;
   lead: string;
   bodyText: string;
+  /** Who published it, when that is not the feed itself (Google News, GDELT). */
+  outlet: string | null;
 }
 
 export interface ParsedFeed {
@@ -25,7 +27,8 @@ export class FeedParseError extends Error {
 }
 
 export const LEAD_CHARS = 400;
-export const BODY_CHARS = 20_000;
+/** Enough for the summary writer (jobs/write.ts), the only reader. */
+export const BODY_CHARS = 4_000;
 export const MAX_ITEMS = 300;
 
 const ARRAY_TAGS = new Set(['item', 'entry', 'link', 'category', 'origLink']);
@@ -106,25 +109,58 @@ function guidLink(guid: unknown): string {
   return /^https?:\/\//i.test(t) ? t : '';
 }
 
+/** Google News items: "Headline - Outlet", with the outlet in <source> and no text of their own. */
+function fromAggregator(link: string, title: string, source: string): { title: string; outlet: string } | null {
+  if (!source || !/^https?:\/\/news\.google\.com\//.test(link)) return null;
+  const suffix = ` - ${source}`;
+  return { title: title.endsWith(suffix) ? title.slice(0, -suffix.length).trim() || title : title, outlet: truncate(source, 120) };
+}
+
+/** Many feeds open the description with the headline again. */
+function withoutTitle(text: string, title: string): string {
+  if (!text.toLowerCase().startsWith(title.toLowerCase())) return text;
+  return text.slice(title.length).replace(/^[\s.:|–—-]+/, '');
+}
+
+/** Too little to be a headline; length first, as some scripts have no spaces. */
+const isStub = (s: string) => s.length < 20 && s.split(/\s+/).length < 3;
+
+/** The first sentence, or as many whole words as fit. */
+function opening(text: string): string {
+  if (text.length <= 140) return text;
+  return /^.{30,139}?[.!?](?=\s)/su.exec(text)?.[0] ?? `${truncate(text, 139)}…`;
+}
+
 function makeItem(
-  raw: { title: string; link: string; date: string; summary: string; content: string },
+  raw: { title: string; link: string; date: string; summary: string; content: string; source?: string },
   base: string | undefined,
   now: Date,
 ): ParsedItem | null {
   const link = absolute(raw.link, base);
   if (!link) return null;
-  const summaryText = htmlToText(raw.summary);
-  const contentText = htmlToText(raw.content);
+  const publishedAt = parseFeedDate(raw.date, now) ?? dateFromUrl(link, now);
   let title = htmlToText(raw.title);
-  const leadSrc = summaryText || contentText;
-  if (!title) title = truncate(leadSrc, 140);
+  const agg = fromAggregator(link, title, htmlToText(raw.source));
+  if (agg) {
+    // Google also indexes home, section and author pages: "World", "All News", "Politics Archives".
+    if (isStub(agg.title) || agg.title === agg.outlet || agg.title.endsWith(' Archives')) return null;
+    return { title: truncate(agg.title, 500), link, publishedAt, lead: '', bodyText: '', outlet: agg.outlet };
+  }
+  let summaryText = htmlToText(raw.summary);
+  const contentText = htmlToText(raw.content);
+  if (!title) {
+    // A post on a social network: its text is all there is, and the opening makes the headline.
+    summaryText = postText(summaryText || contentText);
+    title = isStub(summaryText) ? '' : opening(summaryText);
+  }
   if (!title) return null;
   return {
     title: truncate(title, 500),
     link,
-    publishedAt: parseFeedDate(raw.date, now),
-    lead: truncate(leadSrc, LEAD_CHARS),
+    publishedAt,
+    lead: truncate(withoutTitle(summaryText, title) || withoutTitle(contentText, title), LEAD_CHARS),
     bodyText: truncate(contentText || summaryText, BODY_CHARS),
+    outlet: null,
   };
 }
 
@@ -163,6 +199,7 @@ export function parseFeed(xml: string, feedUrl?: string, now: Date = new Date())
               date: first(it.pubDate, it.date, it.published, it.updated),
               summary: first(it.description, it.summary),
               content: first(it.encoded, it.content),
+              source: first(it.source),
             },
             feedUrl,
             now,

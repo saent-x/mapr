@@ -1,21 +1,28 @@
 import path from 'node:path';
+import { EventIndex } from './cluster/index.js';
 import { clusterPending, pendingBacklog } from './cluster/pipeline.js';
-import { loadConfig, type Config } from './config.js';
-import { applyMigrations, createPool, type Db } from './db.js';
-import { HttpEmbedder, type Embedder } from './embed/client.js';
-import { CLOUDFLARE_MODEL_FOR, CloudflareEmbedder, RoutedEmbedder } from './embed/cloudflare.js';
-import { createApiServer, type AppState } from './http/server.js';
-import { pollAll } from './ingest/poller.js';
-import { BudgetGate, recordNeurons } from './jobs/budget.js';
-import { ClefTriager } from './jobs/clef.js';
-import { backfillGeocode, geocodeHandler } from './jobs/geocode.js';
+import { loadConfig } from './config.js';
+import { applyMigrations, createPool } from './db.js';
+import { HttpEmbedder } from './embed/client.js';
 import { HttpGeocoder } from './geo/client.js';
-import { JobRunner } from './jobs/runner.js';
-import { dropAgedTriageJobs, triageHandlers } from './jobs/triage.js';
-import { log, setLogLevel, type Logger } from './log.js';
+import { createApiServer } from './http/server.js';
+import { pollDue } from './ingest/poller.js';
+import { BudgetGate } from './jobs/budget.js';
+import { geocodeHandler } from './jobs/geocode.js';
+import { dropAgedJobs } from './jobs/queue.js';
+import { refillQueue } from './jobs/refill.js';
+import { JobRunner, type JobHandler } from './jobs/runner.js';
+import { WRITE_MAX_AGE_HOURS, writeHandler } from './jobs/write.js';
+import { log, setLogLevel } from './log.js';
 import { setBlockedHosts } from './net/ssrf.js';
+import { ClefTriager } from './triage/clef.js';
+import { triageHandler } from './triage/jobs.js';
+import { Prior } from './triage/prior.js';
 import { sleep } from './util/pool.js';
+import { LlamaWriter } from './write/writer.js';
 
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 const SHUTDOWN_GRACE_MS = 25_000;
 const STALL_MIN = 60;
 
@@ -32,35 +39,6 @@ async function every(name: string, intervalMs: number, signal: AbortSignal, fn: 
   }
 }
 
-/**
- * Local embedder, or Workers AI with the same model on the local embedder as the
- * backup when the daily neuron budget is closed (so vectors never mix models).
- */
-function makeEmbedder(cfg: Config, db: Db, logger: Logger): Embedder {
-  const local = new HttpEmbedder({ url: cfg.embedderUrl, batchSize: cfg.embedBatch });
-  if (cfg.embedProvider === 'local') return local;
-  const model = CLOUDFLARE_MODEL_FOR[cfg.embedModelId];
-  if (!model) throw new Error(`config: Workers AI does not host ${cfg.embedModelId}; use EMBED_PROVIDER=local`);
-  if (!cfg.cfAccountId || !cfg.cfApiToken) throw new Error('config: EMBED_PROVIDER=cloudflare needs CF_ACCOUNT_ID and CF_API_TOKEN_FILE');
-  const gate = new BudgetGate(db, cfg.dailyNeuronCeiling);
-  let lastNote = 0;
-  return new RoutedEmbedder({
-    cloudflare: new CloudflareEmbedder({
-      accountId: cfg.cfAccountId,
-      apiToken: cfg.cfApiToken,
-      model,
-      onNeurons: (n) => recordNeurons(db, n),
-    }),
-    local,
-    budgetOpen: async () => (await gate.check()).open,
-    onFallback: (reason, err) => {
-      if (Date.now() - lastNote < 10 * 60_000) return;
-      lastNote = Date.now();
-      logger.warn('embedding on the local model', { reason, err });
-    },
-  });
-}
-
 async function main() {
   const cfg = loadConfig();
   setLogLevel(cfg.logLevel);
@@ -72,91 +50,88 @@ async function main() {
 
   const ac = new AbortController();
   const { signal } = ac;
-  const state: AppState = { startedAt: new Date(), lastPoll: null, pollRunning: false };
-  const embedder = makeEmbedder(cfg, db, log.child({ task: 'embed' }));
-  const clusterCfg = {
-    threshold: cfg.clusterThreshold,
-    windowHours: cfg.clusterWindowHours,
-    lookbackDays: cfg.eventLookbackDays,
-    nearDupThreshold: cfg.nearDupThreshold,
-    triageMaxAgeHours: cfg.triageMaxAgeHours,
-    embedBatch: cfg.embedBatch,
-  };
-  // One clustering pass at a time in this process (the DB locks make it safe anyway; this avoids double embedding).
-  let clustering: Promise<unknown> | null = null;
-  const cluster = async () => {
-    clustering ??= clusterPending({ db, embedder, cfg: clusterCfg, log: log.child({ task: 'cluster' }), signal }).finally(() => {
-      clustering = null;
-    });
-    await clustering;
-  };
+  const embedder = new HttpEmbedder({ url: cfg.embedderUrl, batchSize: cfg.embedBatch });
+  // Paced with a one-hour head start, so triage runs all day on fresh events.
+  const budget = new BudgetGate(db, cfg.dailyNeuronCeiling, HOUR);
 
-  const runner = new JobRunner(db, {
-    // Paced with a one-hour head start, so triage runs all day on fresh events.
-    budget: new BudgetGate(db, cfg.dailyNeuronCeiling, 3_600_000),
-    log: log.child({ task: 'jobs' }),
-    pollMs: cfg.jobPollMs,
-  });
-  runner.register(geocodeHandler(db, new HttpGeocoder(cfg.embedderUrl)));
-  const queued = await backfillGeocode(db);
-  if (queued) log.info('geocode backfill queued', { events: queued });
-  // Without Workers AI credentials, triage jobs are held in the queue, never run by a stub or dropped.
-  if (cfg.cfAccountId && cfg.cfApiToken) {
-    const triager = new ClefTriager(db, { accountId: cfg.cfAccountId, apiToken: cfg.cfApiToken });
-    for (const h of triageHandlers(db, triager, cfg.triageMaxAgeHours)) runner.register(h);
-  } else {
-    log.warn('no Workers AI credentials: triage jobs wait in the queue');
-  }
-
-  const server = createApiServer({ db, state, apiToken: cfg.apiToken, failSkipThreshold: cfg.failSkipThreshold, log: log.child({ task: 'http' }) });
+  // The API answers from here on; the steps below can take a minute on a full database.
+  const server = createApiServer({ db, embedder, budget, apiToken: cfg.apiToken, version: cfg.version, log: log.child({ task: 'http' }) });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(cfg.httpPort, cfg.httpHost, () => resolve());
   });
   if (!cfg.apiToken) log.warn('API_TOKEN not set: /v1/* answers 503');
-  log.info('ingestor started', { http: `${cfg.httpHost}:${cfg.httpPort}`, poll_interval_min: cfg.pollIntervalMin, handlers: runner.kinds });
+
+  const prior = new Prior();
+  const priorLog = log.child({ task: 'prior' });
+  let trainedAt = (await prior.load(db))?.getTime() ?? 0;
+  const train = async () => {
+    if (Date.now() - trainedAt < 20 * HOUR) return;
+    await prior.train(db, priorLog);
+    trainedAt = Date.now();
+  };
+  await train().catch((err) => priorLog.error('training failed', { err }));
+
+  const index = await EventIndex.load(db, {
+    threshold: cfg.clusterThreshold,
+    windowHours: cfg.clusterWindowHours,
+    maxAgeHours: cfg.clusterMaxAgeHours,
+  });
+  const refilled = await refillQueue(db, prior, cfg.triageMaxAgeHours);
+
+  // One lane per kind of work, so that none waits for another. A kind without its model or credentials
+  // has no lane: its jobs stay in the queue until there is one, never dropped or run by a stub.
+  const lane = (handler: JobHandler, gate?: BudgetGate) =>
+    new JobRunner(db, { handler, log: log.child({ task: 'jobs' }), pollMs: cfg.jobPollMs, ...(gate ? { budget: gate } : {}) }).run(signal);
+  const lanes = [lane(geocodeHandler(db, new HttpGeocoder(cfg.embedderUrl)))];
+  if (cfg.cfAccountId && cfg.cfApiToken) {
+    const triager = new ClefTriager(db, { accountId: cfg.cfAccountId, apiToken: cfg.cfApiToken });
+    lanes.push(lane(triageHandler(db, triager, cfg.triageMaxAgeHours), budget));
+  } else {
+    log.warn('no Workers AI credentials: triage jobs wait in the queue');
+  }
+  if (cfg.writerUrl) lanes.push(lane(writeHandler(db, new LlamaWriter(cfg.writerUrl))));
+  else log.warn('WRITER_URL not set: headlines and summaries wait in the queue');
+
+  log.info('ingestor started', {
+    version: cfg.version,
+    http: `${cfg.httpHost}:${cfg.httpPort}`,
+    active_events: index.size,
+    jobs_refilled: refilled,
+  });
 
   const loops = [
-    every('poll', cfg.pollIntervalMin * 60_000, signal, async () => {
-      state.pollRunning = true;
-      try {
-        state.lastPoll = await pollAll({
-          db,
-          signal,
-          log: log.child({ task: 'poll' }),
-          cfg: {
-            concurrency: cfg.pollConcurrency,
-            timeoutMs: cfg.fetchTimeoutMs,
-            maxBodyBytes: cfg.maxBodyBytes,
-            maxRedirects: cfg.maxRedirects,
-            userAgent: cfg.userAgent,
-            failSkipThreshold: cfg.failSkipThreshold,
-            reprobeHours: cfg.reprobeHours,
-          },
-        });
-      } finally {
-        state.pollRunning = false;
-      }
-      await cluster();
+    ...lanes,
+    // Articles left pending while the embedder was away are picked up by the next round.
+    every('poll', MINUTE, signal, async () => {
+      await pollDue({
+        db,
+        signal,
+        log: log.child({ task: 'poll' }),
+        cfg: {
+          concurrency: cfg.pollConcurrency,
+          timeoutMs: cfg.fetchTimeoutMs,
+          maxBodyBytes: cfg.maxBodyBytes,
+          maxRedirects: cfg.maxRedirects,
+          userAgent: cfg.userAgent,
+        },
+      });
+      await clusterPending({ db, embedder, index, prior, embedBatch: cfg.embedBatch, log: log.child({ task: 'cluster' }), signal });
     }),
-    // Picks up articles left pending when the embedder was unavailable.
-    every('cluster', 5 * 60_000, signal, async () => {
-      if (!state.pollRunning) await cluster();
-    }),
-    // Separate loop so it still fires when clustering itself hangs. Healthy backlog clears within one cycle.
-    every('stall check', 10 * 60_000, signal, async () => {
+    // Separate loop so it still fires when clustering itself hangs. Healthy backlog clears within minutes.
+    every('stall check', 10 * MINUTE, signal, async () => {
       const b = await pendingBacklog(db);
       if (b.oldestMin > STALL_MIN) {
         log.error('clustering stalled: articles are not being embedded; check the embedder', { pending: b.count, oldest_min: b.oldestMin });
       }
     }),
-    every('retention', cfg.retentionIntervalMin * 60_000, signal, async () => {
+    every('hourly upkeep', HOUR, signal, async () => {
       const t0 = Date.now();
       await db.query('SELECT mapr_retention()');
-      const aged = await dropAgedTriageJobs(db, cfg.triageMaxAgeHours);
-      log.info('retention done', { ms: Date.now() - t0, aged_triage_jobs: aged });
+      const aged = (await dropAgedJobs(db, 'triage', cfg.triageMaxAgeHours)) + (await dropAgedJobs(db, 'write', WRITE_MAX_AGE_HOURS));
+      log.info('retention done', { ms: Date.now() - t0, aged_jobs: aged });
+      await train();
     }),
-    runner.run(signal),
   ];
 
   let stopping = false;

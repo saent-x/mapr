@@ -43,3 +43,16 @@ export function truncate(s: string, max: number): string {
   const sp = cut.lastIndexOf(' ');
   return (sp > max * 0.6 ? cut.slice(0, sp) : cut).trimEnd();
 }
+
+const LINKS = /\bhttps?:\/\/\S+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\/\S+/gi;
+
+/** A social post without its links and the hashtags that only label it; one inside a sentence stays as a word. */
+export function postText(s: string): string {
+  return s
+    .replace(LINKS, ' ')
+    .replace(/(?:(?:^|\s)#\s?[\p{L}\p{N}_]+){2,}/gu, ' ')
+    .replace(/\s#\s?[\p{L}\p{N}_]+\s*$/u, ' ')
+    .replace(/#\s?(?=[\p{L}\p{N}_])/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}

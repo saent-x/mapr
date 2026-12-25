@@ -52,6 +52,15 @@ function parseIso(s: string): number | null {
   return utc(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4] ?? 0), Number(m[5] ?? 0), Number(m[6] ?? 0), off);
 }
 
+/** Day first with dots, as in "26.12.2026T16:20:00 +0100"; missing zone = UTC. */
+function parseDotted(s: string): number | null {
+  const m = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})(?:[T\s,]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(Z|[A-Z]{2,5}|[+-]\d{2}:?\d{2})?)?$/i);
+  if (!m) return null;
+  const off = offsetMinutes(m[7]);
+  if (off === null) return null;
+  return utc(Number(m[3]), Number(m[2]), Number(m[1]), Number(m[4] ?? 0), Number(m[5] ?? 0), Number(m[6] ?? 0), off);
+}
+
 /** GDELT compact: 20240102T030405Z */
 function parseCompact(s: string): number | null {
   const m = s.match(/^(\d{4})(\d{2})(\d{2})T?(\d{2})(\d{2})(\d{2})Z?$/);
@@ -64,7 +73,7 @@ export function parseDateRaw(input: unknown): Date | null {
   if (input === null || input === undefined) return null;
   const s = String(input).trim().replace(/\s+/g, ' ');
   if (!s) return null;
-  const ms = parseIso(s) ?? parseRfc2822(s) ?? parseCompact(s) ?? fallback(s);
+  const ms = parseIso(s) ?? parseRfc2822(s) ?? parseDotted(s) ?? parseCompact(s) ?? fallback(s);
   return ms === null ? null : new Date(ms);
 }
 
@@ -85,4 +94,13 @@ export function parseFeedDate(input: unknown, now: Date = new Date()): Date | nu
   if (ms < EARLIEST) return null;
   if (ms > now.getTime() + FUTURE_TOLERANCE_MS) return new Date(now.getTime());
   return d;
+}
+
+/** The day in a dated article path (/2026/12/24/...), at noon UTC; for feeds that give no dates. */
+export function dateFromUrl(url: string, now: Date = new Date()): Date | null {
+  const m = url.match(/\/(20\d{2})[/-](\d{1,2})[/-](\d{1,2})(?=[/-])/);
+  if (!m) return null;
+  const ms = utc(Number(m[1]), Number(m[2]), Number(m[3]), 12, 0, 0, 0);
+  if (ms === null || ms > now.getTime() + 86_400_000) return null;
+  return new Date(Math.min(ms, now.getTime()));
 }

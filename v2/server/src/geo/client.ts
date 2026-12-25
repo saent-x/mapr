@@ -5,10 +5,17 @@ export interface GeoText {
   weight: number;
 }
 
+/** Where the summary writer says it happened, in words: the gazetteer turns it into a point. */
+export interface GeoHint {
+  place: string | null;
+  country: string | null;
+}
+
 export interface GeoInput {
   texts: GeoText[];
   /** ISO 3166-1 alpha-2 of the outlets that reported it; a tie-breaker and the last resort. */
   sourceCountries: string[];
+  hint: GeoHint | null;
 }
 
 export interface GeoResult {
@@ -21,7 +28,7 @@ export interface GeoResult {
 }
 
 export interface Geocoder {
-  geocode(events: GeoInput[], signal?: AbortSignal): Promise<GeoResult[]>;
+  geocode(event: GeoInput, signal?: AbortSignal): Promise<GeoResult>;
 }
 
 export class HttpGeocoder implements Geocoder {
@@ -34,20 +41,18 @@ export class HttpGeocoder implements Geocoder {
     this.endpoint = url.replace(/\/+$/, '') + '/geocode';
   }
 
-  async geocode(events: GeoInput[], signal?: AbortSignal): Promise<GeoResult[]> {
+  async geocode(e: GeoInput, signal?: AbortSignal): Promise<GeoResult> {
     const t = AbortSignal.timeout(this.timeoutMs);
     const res = await this.fetchImpl(this.endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ events: events.map((e) => ({ texts: e.texts, source_countries: e.sourceCountries })) }),
+      body: JSON.stringify({ events: [{ texts: e.texts, source_countries: e.sourceCountries, hint: e.hint }] }),
       signal: signal ? AbortSignal.any([signal, t]) : t,
     });
     if (!res.ok) throw new Error(`geocoder HTTP ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`);
     const body = (await res.json()) as { results?: GeoResult[] };
-    if (!Array.isArray(body.results) || body.results.length !== events.length) {
-      throw new Error(`geocoder returned ${body.results?.length ?? 'no'} results for ${events.length} events`);
-    }
-    return body.results.map(clean);
+    if (body.results?.length !== 1) throw new Error(`geocoder returned ${body.results?.length ?? 'no'} results for 1 event`);
+    return clean(body.results[0]!);
   }
 }
 
