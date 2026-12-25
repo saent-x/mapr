@@ -34,7 +34,7 @@ const whole = signal(true);
 function pads(): Pads {
   if (s.phone.value) return { l: 12, r: 12, t: 12, b: sheetPad.value };
   const left = s.query.value ? 380 : 292;
-  const right = s.selected.value || s.selectedId.value !== null || s.spot.value ? 400 : 268;
+  const right = s.selected.value || s.selectedId.value !== null || s.spot.value ? 400 : s.layersOpen.value ? 268 : 72;
   return { l: left, r: right, t: 16, b: 92 };
 }
 
@@ -117,6 +117,7 @@ export function Stage() {
     const stops = [
       effect(() => map.setScene(s.scene.value)),
       effect(() => map.setMode(s.mode.value)),
+      effect(() => map.point(s.pointed.value === null ? null : s.spotOf(s.pointed.value) ?? null)),
       effect(() => map.setPads(pads())),
       effect(() => {
         const on = s.layers.value;

@@ -107,6 +107,7 @@ export class MapView {
   private sun: Rgb = [0, 0, 1];
   private sunAt = 0;
   private born = new Map<string, number>();
+  private pointed: string | null = null;
   mode: Mode;
 
   /** Throws where WebGL2 is missing. */
@@ -146,6 +147,12 @@ export class MapView {
     }
     this.scene = s;
     this.stale.marks = this.stale.labels = this.stale.tints = this.stale.heat = true;
+    this.wake();
+  }
+
+  /** Ring one mark, while a list points at it. */
+  point(key: string | null) {
+    this.pointed = key;
     this.wake();
   }
 
@@ -335,7 +342,7 @@ export class MapView {
     el.addEventListener('pointermove', (e) => {
       const p = at(e);
       if (!down.has(e.pointerId)) {
-        if (e.pointerType !== 'touch') this.point(p.x, p.y);
+        if (e.pointerType !== 'touch') this.feel(p.x, p.y);
         return;
       }
       const before = mid();
@@ -496,7 +503,7 @@ export class MapView {
   }
 
   private queued: [number, number] | null = null;
-  private point(x: number, y: number) {
+  private feel(x: number, y: number) {
     if (!this.queued)
       requestAnimationFrame(() => {
         const [px, py] = this.queued!;
@@ -833,6 +840,8 @@ export class MapView {
     }
     const focus = s.focus ? this.tips.get(s.focus) : undefined;
     if (focus) out.push(focus.at[0] * RAD, focus.at[1] * RAD, 0, ...this.palette.signal, 1, 16, RING);
+    const at = this.pointed && this.pointed !== s.focus ? this.tips.get(this.pointed) : undefined;
+    if (at) out.push(at.at[0] * RAD, at.at[1] * RAD, 0, ...this.palette.ink, 1, 13, RING);
     this.renderer.fx.set(new Float32Array(out));
     return lively;
   }

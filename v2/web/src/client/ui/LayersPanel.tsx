@@ -70,22 +70,24 @@ export function LayersPanel() {
               </button>
             ))}
           </div>
-          <div class="m-rows" role="group" aria-label="Category">
-            {rows.map(([c, events]) => (
-              <button key={c} type="button" class="m-rowbtn" aria-pressed={cats.value.has(c)} data-dim={cats.value.size > 0 && !cats.value.has(c) ? '' : undefined} onClick={() => flip(cats, c)}>
-                <span>{title(c)}</span>
-                <Spark events={events} />
-                <b>{num(events.length)}</b>
-              </button>
-            ))}
-          </div>
+          {rows.length > 0 && (
+            <div class="m-rows" role="group" aria-label="Category">
+              {rows.map(([c, events]) => (
+                <button key={c} type="button" class="m-rowbtn" aria-pressed={cats.value.has(c)} data-dim={cats.value.size > 0 && !cats.value.has(c) ? '' : undefined} onClick={() => flip(cats, c)}>
+                  <span>{title(c)}</span>
+                  <Spark events={events} />
+                  <b>{num(events.length)}</b>
+                </button>
+              ))}
+            </div>
+          )}
           <div class="m-rows" role="group" aria-label="Severity">
             {[4, 3, 2, 1, 0].map((s) =>
               s === 0 && !bySev[0] ? null : (
                 <button key={s} type="button" class="m-rowbtn" aria-pressed={sevs.value.has(s)} data-dim={sevs.value.size > 0 && !sevs.value.has(s) ? '' : undefined} onClick={() => flip(sevs, s)}>
                   <span class={`m-sev is-${['none', 'low', 'elevated', 'high', 'critical'][s]}`}>{SEVERITIES[s]}</span>
                   <i class="m-meter">
-                    <i style={{ width: `${(bySev[s]! / Math.max(1, ...bySev)) * 100}%` }} />
+                    {bySev[s]! > 0 && <i style={{ width: `${(bySev[s]! / Math.max(1, ...bySev)) * 100}%` }} />}
                   </i>
                   <b>{num(bySev[s]!)}</b>
                 </button>

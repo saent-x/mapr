@@ -155,7 +155,7 @@
   text-overflow: ellipsis;
   transition: background var(--tick);
 }
-.m-chip:hover:enabled {
+.m-chip:hover:enabled:not([aria-pressed='true']) {
   background: var(--surface-sunk);
 }
 .m-chip[aria-pressed='true'] {

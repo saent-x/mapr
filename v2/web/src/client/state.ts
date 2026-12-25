@@ -18,7 +18,7 @@ export const theme = kept<Theme>('look', 'system');
 export const mode = kept<Mode>('mode', 'globe');
 export const layers = kept<Layers>('layers', { events: true, density: true, flows: true, night: true, labels: true });
 export const follow = kept<boolean>('follow', false);
-export const layersOpen = kept<boolean>('panel', true);
+export const layersOpen = kept<boolean>('panel', innerWidth >= 1100);
 
 const phoneQuery = matchMedia('(max-width: 760px)');
 export const phone = signal(phoneQuery.matches);
@@ -246,21 +246,27 @@ const pool = computed<DeskEvent[]>(() => {
 });
 
 export const liveCount = computed(() => live.value.size);
+/** The last 24 hours, whatever the map is asked. */
+export const recent = computed(() => [...live.value.values()]);
 const inWindow = computed(() => {
   const from = now.value - windowHours.value * HOUR;
   return pool.value.filter((e) => ms(e.last_seen) >= from);
 });
-/** The window with every filter but one, so a filter's own rows keep their counts. */
-export const forCats = computed(() => inWindow.value.filter((e) => !sevs.value.size || sevs.value.has(e.severity ?? 0)));
-export const forSevs = computed(() => inWindow.value.filter((e) => !cats.value.size || cats.value.has(e.category ?? 'other')));
-const base = computed(() => forCats.value.filter((e) => !cats.value.size || cats.value.has(e.category ?? 'other')));
-
-export const shown = computed(() => {
+/** What the question matches in the window, before the filters. */
+const asked = computed(() => {
   const q = query.value;
-  if (!q) return base.value;
+  if (!q) return inWindow.value;
   const ids = found.value.q === q.text ? new Set(found.value.events.map((e) => e.id)) : undefined;
-  return base.value.filter((e) => matches(q, e, now.value, ids));
+  return inWindow.value.filter((e) => matches(q, e, now.value, ids));
 });
+const inSevs = (e: DeskEvent) => !sevs.value.size || sevs.value.has(e.severity ?? 0);
+const inCats = (e: DeskEvent) => !cats.value.size || cats.value.has(e.category ?? 'other');
+/** Every filter but one, so a filter's own rows keep their counts. */
+export const forCats = computed(() => asked.value.filter(inSevs));
+export const forSevs = computed(() => asked.value.filter(inCats));
+/** Everything on the map: with a question, what does not match stays as a shadow. */
+const base = computed(() => inWindow.value.filter((e) => inSevs(e) && inCats(e)));
+export const shown = computed(() => (query.value ? forCats.value.filter(inCats) : base.value));
 /** Severe and widely reported first. */
 export const ranked = computed(() => [...shown.value].sort(byWeight));
 
@@ -509,6 +515,9 @@ export const scene = computed<Scene>(() => {
   return { marks, flows, fresh, focus: focus ?? null, callouts: callouts.value, tint: answerTint.value, asked: !!q, time };
 });
 const matchedIds = computed(() => new Set(shown.value.map((e) => e.id)));
+
+/** The event a list's pointer rests on, ringed on the map. */
+export const pointed = signal<number | null>(null);
 
 /* ---------- toasts ---------- */
 

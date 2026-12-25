@@ -1,11 +1,11 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import type { Cited, DeskEvent } from '../../types';
-import { num, when } from '../format';
+import { num, plural, when } from '../format';
 import { placeName } from '../geo';
 import { SEVERITIES } from '../query';
 import { mapPath, route } from '../router';
-import { arrived, now, toasts } from '../state';
+import { arrived, now, pointed, toasts } from '../state';
 
 const SEV_CLASS = ['none', 'low', 'elevated', 'high', 'critical'] as const;
 
@@ -24,6 +24,8 @@ export function EventRow({ e, n, current, time = 'last' }: { e: DeskEvent | Cite
       class={`m-event is-${SEV_CLASS[e.severity ?? 0]}${n ? ' is-numbered' : ''}${arrived.value.has(e.id) ? ' is-new' : ''}${age > 6 * 3_600_000 && !n ? ' is-old' : ''}`}
       href={eventHref(e.id)}
       aria-current={current ? 'true' : undefined}
+      onPointerEnter={(p) => p.pointerType === 'mouse' && (pointed.value = e.id)}
+      onPointerLeave={() => (pointed.value = null)}
     >
       <b class="m-event__mark" aria-hidden={n ? undefined : 'true'}>
         {n ?? ''}
@@ -31,7 +33,10 @@ export function EventRow({ e, n, current, time = 'last' }: { e: DeskEvent | Cite
       <strong dir="auto">{e.title}</strong>
       <span class="m-event__meta">
         {where && <span>{where}</span>}
-        <span>{num(e.source_count)}</span>
+        <span title={plural(e.source_count, 'source')}>
+          {num(e.source_count)}
+          <span class="sr"> {e.source_count === 1 ? 'source' : 'sources'}</span>
+        </span>
         <time dateTime={e.last_seen}>{when(time === 'first' && 'first_seen' in e ? e.first_seen : e.last_seen, now.value)}</time>
       </span>
     </a>

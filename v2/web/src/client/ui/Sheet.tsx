@@ -27,7 +27,7 @@ export const sheetPad = computed(() => 12 + Math.min(height.value, half.value));
 export function Sheet() {
   const box = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ y: number; h: number; t: number } | null>(null);
+  const drag = useRef<{ y: number; h: number; t: number; held: boolean } | null>(null);
   const k = kind.value;
   const key = k === 'event' ? `e${selectedId.value}` : k === 'answer' ? `q${query.value!.text}` : k === 'spot' ? spot.value : 'tabs';
 
@@ -47,9 +47,14 @@ export function Sheet() {
   const settle = (h: number, v: number) => {
     // a flick goes one stop on; otherwise the nearest one
     const i = order.indexOf(stop.value);
-    if (Math.abs(v) > 0.5) return order[Math.max(0, Math.min(2, i + (v > 0 ? 1 : -1)))]!;
+    if (Math.abs(v) > 0.3) return order[Math.max(0, Math.min(2, i + (v > 0 ? 1 : -1)))]!;
     const at: Record<Stop, number> = { strip: STRIP, half: half.value, full: room.value - DOCK - 8 };
     return order.reduce((a, b) => (Math.abs(at[b] - h) < Math.abs(at[a] - h) ? b : a));
+  };
+  const toggle = () => (stop.value = stop.value === 'strip' ? 'half' : 'strip');
+  const rest = () => {
+    box.current!.classList.remove('is-held');
+    box.current!.style.height = `${height.value}px`;
   };
   return (
     <>
@@ -57,28 +62,35 @@ export function Sheet() {
         <div
           class="d-sheet__grip"
           onPointerDown={(e) => {
-            if ((e.target as Element).closest('button')) return;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            drag.current = { y: e.clientY, h: box.current!.offsetHeight, t: e.timeStamp };
-            box.current!.classList.add('is-held');
+            drag.current = { y: e.clientY, h: box.current!.offsetHeight, t: e.timeStamp, held: false };
           }}
           onPointerMove={(e) => {
             const d = drag.current;
             if (!d) return;
+            // a drag may start on a tab, so it takes the pointer only once it moves: before that it is a tap
+            if (!d.held) {
+              if (Math.abs(d.y - e.clientY) < 6) return;
+              d.held = true;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              box.current!.classList.add('is-held');
+            }
             box.current!.style.height = `${Math.max(STRIP, Math.min(room.value - DOCK - 8, d.h + d.y - e.clientY))}px`;
           }}
           onPointerUp={(e) => {
             const d = drag.current;
             drag.current = null;
-            box.current!.classList.remove('is-held');
-            if (!d) return;
-            const moved = d.y - e.clientY;
-            if (Math.abs(moved) < 5) stop.value = stop.value === 'strip' ? 'half' : 'strip';
-            else stop.value = settle(d.h + moved, moved / Math.max(1, e.timeStamp - d.t));
-            box.current!.style.height = `${height.value}px`;
+            if (d?.held) {
+              const moved = d.y - e.clientY;
+              stop.value = settle(d.h + moved, moved / Math.max(1, e.timeStamp - d.t));
+              rest();
+            } else if (d && !(e.target as Element).closest('button')) toggle();
+          }}
+          onPointerCancel={() => {
+            drag.current = null;
+            rest();
           }}
         >
-          <button type="button" class="d-sheet__bar" aria-label={stop.value === 'strip' ? 'Open' : 'Close'} aria-expanded={stop.value !== 'strip'} onClick={() => (stop.value = stop.value === 'strip' ? 'half' : 'strip')} />
+          <button type="button" class="d-sheet__bar" aria-label={stop.value === 'strip' ? 'Open' : 'Close'} aria-expanded={stop.value !== 'strip'} onClick={toggle} />
           {k === 'tabs' && (
             <div class="d-tabs" role="tablist">
               {(['feed', 'time', 'layers'] as Tab[]).map((t) => (

@@ -58,19 +58,6 @@ export function buckets(times: number[], n: number, step: number, end: number): 
   return out;
 }
 
-/** New events in the later half of a window against the earlier half, or null with too few to compare. */
-export function trend(events: DeskEvent[], now: number, window = DAY): number | null {
-  const half = window / 2;
-  let a = 0;
-  let b = 0;
-  for (const e of events) {
-    const age = now - ms(e.first_seen);
-    if (age < half) b++;
-    else if (age < window) a++;
-  }
-  return a < 5 ? null : Math.round(((b - a) / a) * 100);
-}
-
 export const byRecent = (a: DeskEvent, b: DeskEvent) => ms(b.last_seen) - ms(a.last_seen) || (b.severity ?? 0) - (a.severity ?? 0) || b.id - a.id;
 /** Severe first, then widely reported, then recent. */
 export const byWeight = (a: DeskEvent, b: DeskEvent) => weight(b) - weight(a) || byRecent(a, b);

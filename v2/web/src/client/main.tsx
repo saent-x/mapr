@@ -1,5 +1,5 @@
 import { effect } from '@preact/signals';
-import { render, type ComponentType } from 'preact';
+import { Component, render, type ComponentChildren, type ComponentType } from 'preact';
 import './styles/index.css';
 import { loadMe, onAlert, unread } from './account';
 import { loadBrief } from './answer';
@@ -17,6 +17,26 @@ import { Nav } from './ui/Nav';
 import { Stage } from './ui/Stage';
 
 const PAGES: Record<Exclude<Page, 'map'>, ComponentType> = { watchlists: Watchlists, alerts: Alerts, reports: Reports, sources: Sources, account: Account };
+
+/** A fault in one part leaves a way out instead of a blank page. */
+class Guard extends Component<{ children: ComponentChildren }, { failed: boolean }> {
+  override state = { failed: false };
+  override componentDidCatch(err: unknown) {
+    console.error(err);
+    this.setState({ failed: true });
+  }
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <main class="d-fault">
+        <p>The desk ran into a fault.</p>
+        <button type="button" class="m-btn" onClick={() => location.assign('/')}>
+          Reload
+        </button>
+      </main>
+    );
+  }
+}
 
 function App() {
   const page = route.value.page;
@@ -67,7 +87,12 @@ document.addEventListener('keydown', (e) => {
 });
 
 startRouter();
-render(<App />, document.getElementById('app')!);
+render(
+  <Guard>
+    <App />
+  </Guard>,
+  document.getElementById('app')!,
+);
 void start();
 void loadMe();
 void loadBrief();

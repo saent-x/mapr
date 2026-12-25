@@ -5,7 +5,7 @@ import { addWatch, editWatch, isSaved, removeWatch, saved, toggleSaved, watches,
 import { ago, buckets, DAY, HOUR, ms, num } from '../format';
 import { parseQuery } from '../query';
 import { mapPath } from '../router';
-import { forSevs, loaded, now } from '../state';
+import { loaded, now, recent } from '../state';
 import { Bars, EventRow } from '../ui/bits';
 import { IconButton } from '../ui/icons';
 import { MiniMap } from '../ui/MiniMap';
@@ -64,7 +64,7 @@ function Watches() {
 }
 
 function WatchCard({ w }: { w: Watch }) {
-  const events = watchMatches(w, forSevs.value, now.value);
+  const events = watchMatches(w, recent.value, now.value);
   const day = events.filter((e) => ms(e.first_seen) >= now.value - DAY);
   const high = events.filter((e) => (e.severity ?? 0) >= 3).length;
   const [name, setName] = useState(w.name);

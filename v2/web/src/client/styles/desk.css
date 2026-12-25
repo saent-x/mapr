@@ -107,7 +107,7 @@
   flex-direction: column;
 }
 .d-zoom .m-btn + .m-btn {
-  border-top-color: transparent;
+  margin-top: -1px;
 }
 @media (max-width: 1100px) {
   .d-stage {

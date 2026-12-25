@@ -22,13 +22,13 @@ importers:
         specifier: 5.20261009.1
         version: 5.20261009.1
       '@fontsource-variable/geist':
-        specifier: ^5.3.1
+        specifier: 5.3.1
         version: 5.3.1
       '@fontsource-variable/geist-mono':
-        specifier: ^5.3.1
+        specifier: 5.3.1
         version: 5.3.1
       '@preact/signals':
-        specifier: ^2.12.0
+        specifier: 2.12.0
         version: 2.12.0(preact@11.3.0)
       '@types/geojson':
         specifier: 7946.0.16
@@ -37,16 +37,16 @@ importers:
         specifier: 3.1.5
         version: 3.1.5
       '@types/topojson-specification':
-        specifier: ^1.0.5
+        specifier: 1.0.5
         version: 1.0.5
       earcut:
-        specifier: ^3.3.0
+        specifier: 3.3.0
         version: 3.3.0
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
       preact:
-        specifier: ^11.3.0
+        specifier: 11.3.0
         version: 11.3.0
       topojson-client:
         specifier: 3.1.0

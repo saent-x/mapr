@@ -98,6 +98,7 @@ export class Labels {
       n.text = sig;
       n.el.className = cls;
       build(n.el);
+      n.el.hidden = false; // a hidden element has no size
       n.w = n.el.offsetWidth;
       n.h = n.el.offsetHeight;
     }
