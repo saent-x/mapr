@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EventIndex } from '../src/cluster/index.js';
-import { grown } from '../src/cluster/pipeline.js';
+import { grown } from '../src/jobs/queue.js';
 
 const H = 3_600_000;
 const P = { threshold: 0.7, windowHours: 48, maxAgeHours: 96 };

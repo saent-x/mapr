@@ -19,7 +19,7 @@ ALTER TABLE articles ADD CONSTRAINT articles_event_id_fkey FOREIGN KEY (event_id
 CREATE INDEX IF NOT EXISTS articles_pending ON articles (id) WHERE event_id IS NULL;
 
 -- Items without a date cannot be told from old news once their article row expires at 7 days, so an
--- unchanged feed page would come back as "new" every week. Remembered for as long as the feed lists them.
+-- unchanged feed page would come back as "new" every week. Remembered for a year after a feed last listed them.
 CREATE TABLE IF NOT EXISTS undated_seen (
   url_hash bigint PRIMARY KEY,
   seen_on  date NOT NULL DEFAULT current_date
@@ -52,6 +52,8 @@ ALTER TABLE events
   ADD COLUMN IF NOT EXISTS written_sources int,
   -- Set when clustering found that two events were one story: the reports moved there.
   ADD COLUMN IF NOT EXISTS merged_into bigint REFERENCES events(id) ON DELETE CASCADE;
+-- Events judged before this file: as many as reported them then, so that only growth has them judged again.
+UPDATE events SET triaged_sources = source_count WHERE triaged_at IS NOT NULL AND triaged_sources IS NULL;
 CREATE INDEX IF NOT EXISTS events_merged ON events (merged_into) WHERE merged_into IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS events_visible_centroid ON events USING hnsw (centroid halfvec_cosine_ops) WHERE relevant;
@@ -100,11 +102,13 @@ ALTER TABLE ai_usage
 
 -- Job keys and priorities changed; the ingestor refills the queue from the events at start (jobs/refill.ts).
 DELETE FROM jobs;
+-- Queued again while it runs: it has to run once more, since it may have read the event before the change.
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS again boolean NOT NULL DEFAULT false;
 
 CREATE OR REPLACE FUNCTION mapr_retention() RETURNS void LANGUAGE sql AS $$
   UPDATE articles SET body_text = NULL WHERE body_text IS NOT NULL AND fetched_at < now() - interval '72 hours';
   DELETE FROM articles WHERE fetched_at < now() - interval '7 days';
-  DELETE FROM undated_seen WHERE seen_on < current_date - 10;
+  DELETE FROM undated_seen WHERE seen_on < current_date - 365;
   -- What people can see: 30 days. Irrelevant verdicts: 14 days, to learn from. Never judged: 4 days.
   DELETE FROM events WHERE NOT pinned AND (
     last_seen < now() - interval '30 days'

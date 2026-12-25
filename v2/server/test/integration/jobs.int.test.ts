@@ -102,6 +102,17 @@ describe.skipIf(!dockerAvailable())('jobs against ParadeDB', () => {
     expect((await db.query('SELECT attempts FROM jobs')).rows[0].attempts).toBe(0);
   });
 
+  it('runs a job once more when it is queued again while it runs', async () => {
+    let runs = 0;
+    const r = runner(probe(async () => { if (++runs === 1) await enqueue(db, 'probe', {}, 'p'); }));
+    await enqueue(db, 'probe', {}, 'p');
+    expect(await r.runOnce()).toBe('done');
+    expect((await db.query('SELECT attempts, locked_at FROM jobs')).rows).toEqual([{ attempts: 0, locked_at: null }]);
+    expect(await r.runOnce()).toBe('done');
+    expect(await r.runOnce()).toBe('idle');
+    expect(runs).toBe(2);
+  });
+
   it('never runs a job twice at once, and gives it back uncounted on shutdown', async () => {
     let slow = 0;
     const r = runner(probe(async () => { slow++; await new Promise((ok) => setTimeout(ok, 200)); }));
@@ -158,7 +169,11 @@ describe.skipIf(!dockerAvailable())('jobs against ParadeDB', () => {
     expect(await row(dull)).toMatchObject({ relevant: false, category: null, severity: null });
     expect(await keys()).toEqual([]);
     expect(seen).toHaveLength(2); // nothing is spent on old events
-    // A second look knows the first said yes.
+    // Not judged twice on the same outlets. Once they have doubled it is, and knows the first said yes.
+    await enqueueTriage(db, id, 1, 2);
+    await runner(h).runOnce();
+    expect(seen).toHaveLength(2);
+    await db.query('UPDATE events SET source_count = 4 WHERE id = $1', [id]);
     await enqueueTriage(db, id, 1, 4);
     await runner(h).runOnce();
     expect(seen[2]!.pRelevant).toBe(1);
@@ -214,6 +229,7 @@ describe.skipIf(!dockerAvailable())('jobs against ParadeDB', () => {
     expect(await keys()).toEqual([`geo:${id}`]);
     // Written again without a usable headline: the last good one and the original both stay.
     out = { ...out, headline: null };
+    await db.query('UPDATE events SET source_count = 4 WHERE id = $1', [id]);
     await enqueueWrite(db, id, 4);
     await runner(h).runOnce();
     expect(await row(id)).toMatchObject({ title: 'Missiles hit Kharkiv', title_original: 'Ataque a Járkov' });

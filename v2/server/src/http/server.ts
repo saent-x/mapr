@@ -155,7 +155,9 @@ async function route(o: ApiOptions, method: string, url: URL): Promise<{ status:
 export function createApiServer(o: ApiOptions): http.Server {
   const server = http.createServer(async (req, res) => {
     const started = Date.now();
-    const url = new URL(req.url ?? '/', 'http://localhost');
+    // A request line such as "GET //" has a path but is no URL.
+    const url = URL.parse(req.url ?? '/', 'http://localhost');
+    if (!url) return send(res, 400, { error: 'bad request' });
     try {
       if (url.pathname === '/healthz') {
         const ok = await o.db.query('SELECT 1').then(() => true, () => false);

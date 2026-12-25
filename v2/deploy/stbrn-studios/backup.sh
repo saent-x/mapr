@@ -10,8 +10,12 @@ export PGPASSWORD
 dump() { # <file> [pg_dump options]
   local file=$1
   shift
-  pg_dump -Fc "$@" -f "$file.part"
-  mv "$file.part" "$file"
+  # Checked one by one: `set -e` is off in here when the caller asks "if dump".
+  if ! pg_dump -Fc "$@" -f "$file.part" || ! mv "$file.part" "$file"; then
+    rm -f "$file.part"
+    echo "$(date -u +%FT%TZ) backup failed: $file not written" >&2
+    return 1
+  fi
   echo "$(date -u +%FT%TZ) wrote $file ($(du -h "$file" | cut -f1))"
 }
 
@@ -27,8 +31,6 @@ case ${1:-} in
       # Article text and queued jobs come back by themselves from the feeds and the events.
       if dump "/backups/nightly-$(date -u +%F).dump" --exclude-table-data=articles --exclude-table-data=jobs; then
         find /backups -name 'nightly-*' -mtime +6 -delete
-      else
-        echo "backup failed" >&2
       fi
     done
     ;;

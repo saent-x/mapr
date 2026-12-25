@@ -53,20 +53,34 @@ export function decodeCursor(raw: string): EventCursor | null {
 const MAX_LISTED_SOURCES = 100;
 
 /**
+ * The time before which every change is visible. A change carries the start time of its transaction, so
+ * one that is still open could commit behind a cursor that has already passed it. This must be asked
+ * before, and apart from, the query that uses it, whose view of the data would else be the older one.
+ */
+async function settledBefore(db: Db): Promise<string> {
+  const r = await db.query<{ at: string }>(
+    `SELECT least(min(xact_start), now() - interval '1 second')::text AS at FROM pg_stat_activity
+     WHERE datname = current_database() AND application_name = current_setting('application_name') AND pid <> pg_backend_pid()`,
+  );
+  return r.rows[0]!.at;
+}
+
+/**
  * Events changed after the cursor, oldest change first, so paging forward never skips a row. An event
  * that became part of another comes once more, not relevant, with `merged_into` saying which.
  */
 export async function changedEvents(db: Db, after: EventCursor, limit: number): Promise<{ events: Row[]; next: EventCursor }> {
+  const before = await settledBefore(db);
   const r = await db.query(
     `SELECT to_char(ea.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at,
             e.id, e.merged_into, e.title, e.title_original, e.summary, e.first_seen, e.last_seen, ea.updated_at,
             e.severity, e.severity_conf, e.relevant, e.relevance_conf, e.category, e.place, e.country, e.lat, e.lon, e.geo_precision,
             e.facts, e.source_count, e.article_count, e.triaged_at, e.pinned, ${sourcesOf(String(MAX_LISTED_SOURCES))}
      FROM event_activity ea JOIN events e ON e.id = ea.event_id
-     WHERE (ea.updated_at, ea.event_id) > ($1::timestamptz, $2)
+     WHERE (ea.updated_at, ea.event_id) > ($1::timestamptz, $2) AND ea.updated_at < $4
      ORDER BY ea.updated_at, ea.event_id
      LIMIT $3`,
-    [after.at, after.id, limit],
+    [after.at, after.id, limit, before],
   );
   const last = r.rows.at(-1);
   return {

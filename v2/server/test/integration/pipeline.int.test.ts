@@ -179,6 +179,7 @@ describe.skipIf(!HAVE_DB)('ingest and clustering against ParadeDB', () => {
     expect((await eventDetail(db, Number(blast.id)))!.event).toMatchObject({ id: Number(fire.id) });
     expect(await setPinned(db, Number(blast.id), false)).toBe(true);
     expect(await row('Warehouse on fire')).toMatchObject({ pinned: false });
+    await new Promise((r) => setTimeout(r, 1100)); // the feed holds the last second back
     const changes = await changedEvents(db, { at: new Date(Date.now() - H).toISOString(), id: 0 }, 1000);
     expect(changes.events.find((e) => e.id === Number(blast.id))).toMatchObject({ relevant: false, merged_into: Number(fire.id) });
     expect(changes.events.find((e) => e.id === Number(fire.id))).toMatchObject({ relevant: true, merged_into: null, title_original: null });

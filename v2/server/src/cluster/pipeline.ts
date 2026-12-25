@@ -6,7 +6,7 @@
 
 import { touchEvent, toVector, withTx, type Db, type Queryable, type Tx } from '../db.js';
 import { embedText, type Embedder } from '../embed/client.js';
-import { enqueueTriage, enqueueWrite } from '../jobs/queue.js';
+import { enqueueTriage, enqueueWrite, grown } from '../jobs/queue.js';
 import type { Logger } from '../log.js';
 import type { Prior } from '../triage/prior.js';
 import type { EventIndex, EventVector } from './index.js';
@@ -80,11 +80,6 @@ interface EventState {
   p_relevant: number | null;
   triaged_sources: number | null;
   written_sources: number | null;
-}
-
-/** An event is looked at again once twice as many outlets report it (and at least three). */
-export function grown(now: number, before: number | null): boolean {
-  return now >= Math.max(3, 2 * (before ?? 1)) && now > (before ?? 0);
 }
 
 class EventVanished extends Error {

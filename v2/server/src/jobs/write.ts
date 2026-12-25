@@ -4,7 +4,7 @@
 
 import { touchEvent, type Queryable } from '../db.js';
 import type { Report, Writer } from '../write/writer.js';
-import { enqueueGeocode, type EventJob } from './queue.js';
+import { enqueueGeocode, grown, type EventJob } from './queue.js';
 import type { JobHandler } from './runner.js';
 
 const MAX_REPORTS = 6;
@@ -12,11 +12,12 @@ const MAX_REPORTS = 6;
 export const WRITE_MAX_AGE_HOURS = 72;
 
 export async function loadReports(q: Queryable, eventId: number): Promise<{ sourceCount: number; reports: Report[] } | null> {
-  const e = await q.query<{ source_count: number }>(
-    'SELECT source_count FROM events WHERE id = $1 AND relevant AND last_seen > now() - make_interval(hours => $2)',
+  const e = await q.query<{ source_count: number; written_sources: number | null }>(
+    'SELECT source_count, written_sources FROM events WHERE id = $1 AND relevant AND last_seen > now() - make_interval(hours => $2)',
     [eventId, WRITE_MAX_AGE_HOURS],
   );
-  if (!e.rows[0]) return null;
+  const ev = e.rows[0];
+  if (!ev || (ev.written_sources !== null && !grown(ev.source_count, ev.written_sources))) return null;
   const r = await q.query<{ outlet: string; region: string | null; published_at: Date | null; title: string; text: string | null }>(
     `SELECT outlet, region, published_at, title, text FROM (
        SELECT DISTINCT ON (es.outlet)
@@ -28,7 +29,7 @@ export async function loadReports(q: Queryable, eventId: number): Promise<{ sour
     [eventId, MAX_REPORTS],
   );
   return {
-    sourceCount: e.rows[0].source_count,
+    sourceCount: ev.source_count,
     reports: r.rows.map((x) => ({ outlet: x.outlet, region: x.region, publishedAt: x.published_at, title: x.title, text: x.text })),
   };
 }

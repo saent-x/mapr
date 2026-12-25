@@ -76,7 +76,7 @@ export class JobRunner {
     if (!(await this.budgetOpen())) return 'deferred';
     const { handler } = this.o;
     const claimed = await this.db.query<{ id: string; kind: string; payload: unknown; attempts: number }>(
-      `UPDATE jobs SET locked_at = now(), attempts = attempts + 1
+      `UPDATE jobs SET locked_at = now(), attempts = attempts + 1, again = false
        WHERE id = (
          SELECT id FROM jobs
          WHERE locked_at IS NULL AND run_after <= now() AND attempts < $1 AND kind = $2
@@ -95,7 +95,9 @@ export class JobRunner {
     const started = Date.now();
     try {
       await handler.run(job, signal);
-      await this.db.query('DELETE FROM jobs WHERE id = $1', [job.id]);
+      // Unless it was queued again meanwhile: it may have read the event before that change.
+      const over = await this.db.query('DELETE FROM jobs WHERE id = $1 AND NOT again', [job.id]);
+      if (!over.rowCount) await this.db.query('UPDATE jobs SET locked_at = NULL, attempts = 0, run_after = now() WHERE id = $1', [job.id]);
       log.debug('job done', { ms: Date.now() - started });
       return 'done';
     } catch (err) {

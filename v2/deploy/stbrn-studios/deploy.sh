@@ -60,7 +60,7 @@ applied=$(docker compose exec -T db psql -U mapr -d mapr -Atc 'SELECT name FROM 
 pending=$(cd ../../db/migrations && ls ./*.sql | sed 's|^\./||' | grep -v '^0001_' | grep -vxF "${applied:-none}" || true)
 if [ -n "$pending" ]; then
   echo "migrations to apply: ${pending//$'\n'/ }"
-  if [ -n "$applied" ]; then docker compose exec -T backup bash /backup.sh once "before-$GIT_COMMIT"; fi
+  docker compose exec -T backup bash /backup.sh once "before-$GIT_COMMIT"
 fi
 
 # --- Start: the ingestor applies the migrations, then the feed list is loaded

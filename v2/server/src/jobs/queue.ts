@@ -3,14 +3,15 @@ import type { Queryable } from '../db.js';
 export const MAX_ATTEMPTS = 8;
 
 /**
- * Queue a job, once per dedupe key while it waits: queueing it again raises its priority, and gives a
- * job that had used up its attempts another go. Finished jobs are deleted, which frees the key.
+ * Queue a job, once per dedupe key: queueing it again raises its priority, gives a job that had used up
+ * its attempts another go, and has a job that is running run once more. Finished jobs are deleted.
  */
 export async function enqueue(q: Queryable, kind: string, payload: unknown, dedupeKey: string, priority = 0): Promise<void> {
   await q.query(
     `INSERT INTO jobs (kind, payload, dedupe_key, priority) VALUES ($1, $2, $3, $4)
      ON CONFLICT (dedupe_key) DO UPDATE SET
        priority = GREATEST(jobs.priority, EXCLUDED.priority),
+       again = jobs.locked_at IS NOT NULL,
        attempts = CASE WHEN jobs.attempts >= $5 AND jobs.locked_at IS NULL THEN 0 ELSE jobs.attempts END`,
     [kind, JSON.stringify(payload), dedupeKey, priority, MAX_ATTEMPTS],
   );
@@ -23,6 +24,11 @@ export function backoffMs(attempt: number, baseMs = 30_000, maxMs = 6 * 3_600_00
 
 export interface EventJob {
   event_id: number;
+}
+
+/** An event is looked at again once twice as many outlets report it (and at least three). */
+export function grown(now: number, before: number | null): boolean {
+  return now >= Math.max(3, 2 * (before ?? 1)) && now > (before ?? 0);
 }
 
 const breadth = (sources: number) => 1 + Math.log2(Math.max(1, sources)) / 2;

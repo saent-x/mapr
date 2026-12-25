@@ -3,7 +3,7 @@
 // the jobs wait in the queue.
 
 import { touchEvent, type Queryable } from '../db.js';
-import { enqueueGeocode, enqueueWrite, type EventJob } from '../jobs/queue.js';
+import { enqueueGeocode, enqueueWrite, grown, type EventJob } from '../jobs/queue.js';
 import type { JobHandler } from '../jobs/runner.js';
 
 export interface TriageEvent {
@@ -32,15 +32,16 @@ export interface Triager {
 /** Outlets whose words the model reads: the newest report of each. */
 const MAX_SOURCES = 8;
 
-/** The event as the model reads it, or null when it is gone or no longer news. */
+/** The event as the model reads it, or null when it is gone, no longer news, or judged on these outlets already. */
 export async function loadTriageEvent(q: Queryable, eventId: number, maxAgeHours: number): Promise<TriageEvent | null> {
-  const e = await q.query<{ title: string; source_count: number; p_relevant: number | null }>(
-    `SELECT coalesce(title_original, title) AS title, source_count, CASE WHEN relevant THEN 1 ELSE p_relevant END AS p_relevant
+  const e = await q.query<{ title: string; source_count: number; triaged_sources: number | null; p_relevant: number | null }>(
+    `SELECT coalesce(title_original, title) AS title, source_count, triaged_sources, CASE WHEN relevant THEN 1 ELSE p_relevant END AS p_relevant
      FROM events
      WHERE id = $1 AND merged_into IS NULL AND last_seen > now() - make_interval(hours => $2)`,
     [eventId, maxAgeHours],
   );
-  if (!e.rows[0]) return null;
+  const ev = e.rows[0];
+  if (!ev || (ev.triaged_sources !== null && !grown(ev.source_count, ev.triaged_sources))) return null;
   const s = await q.query<{ title: string; span: string | null }>(
     `SELECT title, span FROM (
        SELECT DISTINCT ON (es.outlet) es.title, es.span, es.published_at
@@ -50,7 +51,6 @@ export async function loadTriageEvent(q: Queryable, eventId: number, maxAgeHours
      ORDER BY published_at DESC NULLS LAST LIMIT $2`,
     [eventId, MAX_SOURCES],
   );
-  const ev = e.rows[0];
   return { id: eventId, title: ev.title, sourceCount: ev.source_count, pRelevant: ev.p_relevant, sources: s.rows };
 }
 

@@ -1,8 +1,8 @@
 // The private API over HTTP, against a real ParadeDB. Vectors are bags of words (helpers/fakeEmbedder.ts).
 import type { Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { connect, type AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { applyMigrations, createPool, toVector, type Db } from '../../src/db.js';
+import { applyMigrations, createPool, touchEvent, toVector, withTx, type Db } from '../../src/db.js';
 import { keywords } from '../../src/http/events.js';
 import { createApiServer } from '../../src/http/server.js';
 import { BudgetGate } from '../../src/jobs/budget.js';
@@ -125,6 +125,31 @@ describe.skipIf(!dockerAvailable())('private API against ParadeDB', () => {
       expect((await get(`/v1/events?after=${encodeURIComponent(next)}`)).body.count).toBe(0);
       for (const r of saved) await db.query('UPDATE event_activity SET updated_at = $2 WHERE event_id = $1', [r.event_id, r.updated_at]);
     }
+  });
+
+  it('waits for a change that is still being saved instead of passing it by', async () => {
+    const [slow, quick] = [ids.port, ids.flood];
+    const start = (await get(`/v1/events?since=${new Date().toISOString()}`)).body.next;
+    const poll = async (after: string) => (await get(`/v1/events?after=${encodeURIComponent(after)}`)).body;
+    let first: Json;
+    await withTx(db, async (tx) => {
+      await touchEvent(tx, slow!);
+      await new Promise((r) => setTimeout(r, 20));
+      await touchEvent(db, quick!); // starts later, saved first
+      await new Promise((r) => setTimeout(r, 1100));
+      first = await poll(start);
+    });
+    await new Promise((r) => setTimeout(r, 1100));
+    const second = await poll(first.next);
+    expect([first.events, second.events].map((l) => l.map((e: Json) => e.id))).toEqual([[], [slow, quick]]);
+  });
+
+  it('answers a request line that is no URL', async () => {
+    const line = await new Promise<string>((ok, fail) => {
+      const s = connect(Number(new URL(base).port), '127.0.0.1', () => s.write('GET // HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'));
+      s.once('data', (d) => ok(d.toString().split('\r\n')[0]!)).once('error', fail);
+    });
+    expect(line).toBe('HTTP/1.1 400 Bad Request');
   });
 
   it('gives one event with its reports and what is related', async () => {
