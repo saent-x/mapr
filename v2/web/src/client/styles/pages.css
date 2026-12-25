@@ -79,7 +79,7 @@
 }
 /* under the headline, past the severity square */
 .m-list__main > .m-input {
-  margin: -6px 0 6px 9px;
+  margin: -2px 0 12px 16px;
 }
 .m-list__from {
   width: 176px;

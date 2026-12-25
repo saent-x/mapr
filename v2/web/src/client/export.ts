@@ -1,6 +1,6 @@
-// Files made from what is on screen: tables, map data, documents.
-import type { DeskEvent, Report } from '../types';
-import { isoDay, plural } from './format';
+// Files made from what is on screen: tables and map data. A report's file is in ../markdown.ts.
+import type { DeskEvent } from '../types';
+import { isoDay } from './format';
 import { countryName, place } from './geo';
 import { SEVERITIES } from './query';
 
@@ -47,18 +47,4 @@ export function toGeoJson(events: DeskEvent[]): string {
       };
     }),
   });
-}
-
-export function toMarkdown(r: Report): string {
-  const order = r.events.map((e) => e.id);
-  const text = r.text.replace(/\[(\d+)\]/g, (_, id: string) => {
-    const n = order.indexOf(Number(id)) + 1;
-    return n ? `[${n}]` : '';
-  });
-  const events = r.events.map((e, i) => {
-    const where = [e.place, countryName(e.country)].filter((x, k, all) => x && all.indexOf(x) === k).join(', ');
-    const src = e.sources.map((s) => `   - [${s.source}](${s.url})${s.title ? `: ${s.title}` : ''}`).join('\n');
-    return `${i + 1}. **${e.title}** (${[where, SEVERITIES[e.severity ?? 0], plural(e.source_count, 'source'), e.last_seen.slice(0, 16).replace('T', ' ')].filter(Boolean).join(', ')} UTC)${src ? `\n${src}` : ''}`;
-  });
-  return `# ${r.title}\n\n${r.created_at.slice(0, 10)}\n\n${text}\n\n## Events\n\n${events.join('\n')}\n`;
 }
