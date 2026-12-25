@@ -30,6 +30,10 @@ BEGIN
   IF (SELECT format_type(atttypid, atttypmod) FROM pg_attribute
       WHERE attrelid = 'events'::regclass AND attname = 'centroid') LIKE 'vector%' THEN
     DROP INDEX IF EXISTS events_centroid;
+    -- What the new retention below would delete within the hour: gone first, the rewrite is far shorter.
+    DELETE FROM events WHERE NOT pinned AND (
+      (relevant IS FALSE AND last_seen < now() - interval '14 days')
+      OR (relevant IS NULL AND last_seen < now() - interval '4 days'));
     ALTER TABLE events ALTER COLUMN centroid TYPE halfvec(1024) USING centroid::halfvec(1024);
   END IF;
 END $$;

@@ -33,6 +33,7 @@ ENV GIT_COMMIT=$GIT_COMMIT
 LABEL studio.stbrn.mapr=ingestor
 USER node
 EXPOSE 8787
-HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+# A migration on the full database can take minutes before the API answers.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15m --start-interval=5s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:8787/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 CMD ["node", "--enable-source-maps", "dist/main.js"]
