@@ -8,16 +8,19 @@ export const utcDay = (ms: number): string => iso(ms).slice(0, 10);
 export const nextUtcMidnight = (ms: number): number => (Math.floor(ms / DAY) + 1) * DAY;
 
 const enc = new TextEncoder();
+export const utf8 = (s: string): Uint8Array<ArrayBuffer> => enc.encode(s) as Uint8Array<ArrayBuffer>;
 
 export const toBase64Url = (bytes: Uint8Array): string => bytes.toBase64({ alphabet: 'base64url', omitPadding: true });
 
+export const fromBase64Url = (s: string): Uint8Array<ArrayBuffer> => Uint8Array.fromBase64(s, { alphabet: 'base64url' }) as Uint8Array<ArrayBuffer>;
+
 export async function sha256(text: string): Promise<string> {
-  return new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(text))).toHex();
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', utf8(text))).toHex();
 }
 
 export async function hmac(key: string, text: string): Promise<string> {
-  const k = await crypto.subtle.importKey('raw', enc.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  return new Uint8Array(await crypto.subtle.sign('HMAC', k, enc.encode(text))).toHex();
+  const k = await crypto.subtle.importKey('raw', utf8(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', k, utf8(text))).toHex();
 }
 
 /** 256 random bits, base64url. */

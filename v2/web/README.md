@@ -16,7 +16,7 @@ flowchart LR
 
 - **News in.** Every minute the Worker asks the ingest server for changes and hands them to LiveHub, a Durable Object. The hub stores the last 24 hours, gives each change a number and sends it to every open desk. A desk that connects with its last number gets what it missed.
 - **Answers.** A question goes through the server's search. Gemma writes an answer from the ten best events and has to cite them. Citations of anything else are removed as the text streams.
-- **Watches.** Places, categories and severity are matched on every sync. Watches with free words are checked every five minutes: search finds events near the words and Clef decides. An event alerts once per watch.
+- **Watches.** Places, categories and severity are matched on every sync. Watches with free words are checked every five minutes: search finds events near the words and Clef decides. An event alerts once per watch. Alerts go to open desks at once, and to browsers with notifications switched on at most every five minutes.
 - **Brief.** Written once a morning from the heaviest events, at most two from one country.
 - **Accounts.** Passkeys, with a recovery code for when they are all lost. Only hashes of session tokens and codes are stored.
 - **When the server is away.** The desk, recent events, accounts and saved work stay up. Search, history and new answers return `upstream`.
@@ -28,6 +28,7 @@ flowchart LR
 | `src/index.ts` | Routes and scheduled jobs |
 | `src/live.ts`, `src/sync.ts` | The hub and the sync that feeds it |
 | `src/ask.ts`, `src/brief.ts`, `src/watches.ts` | Everything that uses a model |
+| `src/push.ts`, `src/client/sw.js` | Notifications for closed desks |
 | `src/model.ts`, `src/quota.ts`, `src/cite.ts` | Model calls, their limits, and the citation check |
 | `src/auth.ts`, `src/account.ts`, `src/pins.ts` | Accounts and what they own |
 | `src/events.ts`, `src/ingest.ts` | One event by id, and the client for the ingest server |
@@ -62,7 +63,18 @@ pnpm exec wrangler d1 migrations apply mapr --remote   # only when there is a ne
 pnpm run deploy
 ```
 
-`INGEST_TOKEN` is the only secret: `wrangler secret put INGEST_TOKEN`.
+Two secrets, set with `pnpm exec wrangler secret put <name>`:
+
+| Secret | Holds |
+| --- | --- |
+| `INGEST_TOKEN` | The ingest server's API token |
+| `VAPID_KEY` | The key that signs push notifications. Without it they are off. A new key ends every subscription. |
+
+To make a `VAPID_KEY` and set it without showing it:
+
+```sh
+node -e 'crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign"]).then(async k=>{const {kty,crv,d,x,y}=await crypto.subtle.exportKey("jwk",k.privateKey);process.stdout.write(JSON.stringify({kty,crv,d,x,y}))})' | pnpm exec wrangler secret put VAPID_KEY
+```
 
 ## Cost
 

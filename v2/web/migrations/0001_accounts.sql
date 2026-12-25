@@ -6,7 +6,8 @@ CREATE TABLE users (
   id            TEXT PRIMARY KEY,
   name          TEXT NOT NULL,
   recovery_hash TEXT,                          -- SHA-256 of the one-time recovery code
-  created_at    INTEGER NOT NULL
+  created_at    INTEGER NOT NULL,
+  pushed_at     INTEGER NOT NULL DEFAULT 0     -- last push notification
 );
 
 CREATE TABLE passkeys (
@@ -74,9 +75,23 @@ CREATE TABLE alerts (
   event      TEXT NOT NULL,                    -- DeskEvent
   created_at INTEGER NOT NULL,
   read_at    INTEGER,
+  pushed     INTEGER NOT NULL DEFAULT 0,       -- went out as a notification
   UNIQUE (watch_id, event_id)
 );
 CREATE INDEX alerts_user ON alerts (user_id, created_at DESC);
+CREATE INDEX alerts_unpushed ON alerts (created_at) WHERE pushed = 0;
+
+-- Browsers to notify. Each ends with the session that turned it on.
+CREATE TABLE push_subs (
+  endpoint   TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  session    TEXT NOT NULL REFERENCES sessions(token_hash) ON DELETE CASCADE,
+  p256dh     TEXT NOT NULL,
+  auth       TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX push_subs_user ON push_subs (user_id);
+CREATE INDEX push_subs_session ON push_subs (session);
 
 CREATE TABLE saved (
   user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

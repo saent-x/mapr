@@ -10,6 +10,7 @@ import { IngestError } from './ingest';
 import { hub, USER_HEADER } from './live';
 import { ModelError } from './model';
 import { syncPins } from './pins';
+import { pushAlerts } from './push';
 import { runSync } from './sync';
 import { DAY, HOUR, log, MINUTE, utcDay } from './util';
 import { ALERT_TTL, matchFilters, matchText } from './watches';
@@ -126,7 +127,9 @@ export async function tick(env: Env, now: number): Promise<void> {
   if (!env.INGEST_TOKEN) throw new Error('INGEST_TOKEN is not set');
   const r = await runSync({ ingest: archive(env), hub: hub(env), now });
   const alerts = await matchFilters(env, now);
-  if (r.received) log('sync', { ...r, alerts });
+  // Also covers what the five-minute round of watches has raised since.
+  const pushed = await pushAlerts(env, now);
+  if (r.received || pushed) log('sync', { ...r, alerts, pushed });
 }
 
 /** Rows past their use. Everything an account owns stays until its owner deletes it, apart from old alerts. */

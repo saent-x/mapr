@@ -37,15 +37,16 @@ async function newSession(db: D1Database, userId: string, now: number): Promise<
   };
 }
 
-/** The signed-in user, or null. */
-export async function currentUser(c: Ctx): Promise<User | null> {
+/** Who is signed in, and the id of their session: the hash of its token. */
+async function readSession(c: Ctx): Promise<{ user: User; session: string } | null> {
   const token = getCookie(c, SESSION, 'host');
   if (!token) return null;
-  const row = await c.env.DB.prepare('SELECT u.id, u.name, u.created_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?')
-    .bind(await sha256(token), Date.now())
-    .first<UserRow>();
-  return row && toUser(row);
+  const session = await sha256(token);
+  const row = await c.env.DB.prepare('SELECT u.id, u.name, u.created_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?').bind(session, Date.now()).first<UserRow>();
+  return row && { user: toUser(row), session };
 }
+
+export const currentUser = async (c: Ctx): Promise<User | null> => (await readSession(c))?.user ?? null;
 
 /** Start the session's 60 days again, at most once a day. Every page load asks for /api/me, so a desk in use stays signed in. */
 export async function slideSession(c: Ctx): Promise<void> {
@@ -56,11 +57,13 @@ export async function slideSession(c: Ctx): Promise<void> {
   if (meta.changes) putCookie(c, SESSION, token, SESSION_TTL);
 }
 
-export async function requireUser(c: Ctx): Promise<User> {
-  const user = await currentUser(c);
-  if (!user) throw new Failure('signed_out', 'Sign in first');
-  return user;
+export async function requireSession(c: Ctx): Promise<{ user: User; session: string }> {
+  const s = await readSession(c);
+  if (!s) throw new Failure('signed_out', 'Sign in first');
+  return s;
 }
+
+export const requireUser = async (c: Ctx): Promise<User> => (await requireSession(c)).user;
 
 export const clearSession = (c: Ctx) => deleteCookie(c, SESSION, { prefix: 'host', secure: true, path: '/' });
 

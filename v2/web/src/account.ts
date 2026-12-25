@@ -6,6 +6,7 @@ import { findEvent } from './events';
 import { body, categoryList, clientIp, countryList, eventId, Failure, int, optStr, str, type AppEnv, type Ctx } from './http';
 import { hub } from './live';
 import { markPin, syncPins } from './pins';
+import { push } from './push';
 import { asker, readUsage } from './quota';
 import type { Alert, Cited, DeskEvent, MeResponse, Passkey, Report, ReportSummary, SavedEvent, WatchInput } from './types';
 import { iso, isoOrNull } from './util';
@@ -68,7 +69,8 @@ export const me = new Hono<AppEnv>()
     return c.json({ exported_at: iso(Date.now()), user, passkeys: keys, watches, alerts, saved, reports }, 200, { 'content-disposition': 'attachment; filename="mapr-account.json"' });
   })
 
-  .route('/passkeys', passkeys);
+  .route('/passkeys', passkeys)
+  .route('/push', push);
 
 /* ---------- /api/watches ---------- */
 

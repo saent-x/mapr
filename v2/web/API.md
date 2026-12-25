@@ -72,6 +72,8 @@ Open `/live?seq=N` with the `seq` of the list you hold. The hub sends what chang
 
 `ping` gets `pong`. Events leave the desk after 24 hours without a message. Close code 4001 means the account signed out: connect again.
 
+`/sw.js` shows push notifications. Clicking one opens the desk, or sends an open one the message `{ type: 'open', url }`.
+
 ### Ask
 
 `POST /api/ask` with `{ q, countries?, min_severity?, hours?, after? }`. `after` is the id of the answer this question follows. The reply is an event stream:
@@ -113,6 +115,8 @@ Sign-in uses passkeys: no password, no email, no third party. The page uses the 
 | `GET /api/watches`, `POST /api/watches`, `PATCH /api/watches/:id`, `DELETE /api/watches/:id` | `WatchInput` in, `Watch` out, 20 at most. `query` is what was typed, `text` the words that are not a place, a category or a severity. |
 | `GET /api/alerts?unread=1` | `{ alerts: Alert[], unread }`, the newest 200, kept 30 days |
 | `POST /api/alerts/read { ids }` or `{ all: true }` | `{ unread }` |
+| `GET /api/me/push` | `{ key }`, to pass to `pushManager.subscribe` as `applicationServerKey`. Null when notifications are not set up. |
+| `PUT /api/me/push`, `DELETE /api/me/push { endpoint }` | Turns notifications on with `PushSubscription.toJSON()`, or off. Signing out turns them off too. |
 | `GET /api/saved`, `PUT /api/saved/:event_id { note? }`, `DELETE /api/saved/:event_id` | Saved events outlive the 30 days, 500 at most |
 | `GET /api/reports`, `POST /api/reports { answer_id, title? }`, `GET /api/reports/:id`, `DELETE /api/reports/:id` | An answer kept with its sources, 200 at most |
 | `GET /api/reports/:id/export` | The report as Markdown, with footnotes |

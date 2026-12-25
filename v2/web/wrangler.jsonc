@@ -42,8 +42,8 @@
     // Public hostname of the Cloudflare Tunnel in front of the ingest server (127.0.0.1:8787).
     "INGEST_URL": "https://mapr-api.stbrn.studio"
   },
-  // Secret, never in this file: `wrangler secret put INGEST_TOKEN` (the ingest server's API_TOKEN).
-  // Local dev: put INGEST_TOKEN=... in .dev.vars.
+  // Secrets, never in this file: INGEST_TOKEN (the ingest server's API_TOKEN) and VAPID_KEY (signs push notifications).
+  // README.md says how to make and set them. Local dev: put them in .dev.vars.
 
   "observability": { "enabled": true, "traces": { "enabled": true, "head_sampling_rate": 0.05 } }
 }

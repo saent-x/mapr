@@ -1,6 +1,7 @@
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { vi } from 'vitest';
+import type { Env } from '../src/env';
 import worker from '../src/index';
 import type { MaprEvent } from '../src/types';
 import { Authenticator } from './authenticator';
@@ -23,6 +24,7 @@ export class Browser {
   constructor(
     private readonly ai: (model: string, input: any) => unknown = () => Promise.reject(new Error('no model in this test')),
     readonly authenticator = new Authenticator(ORIGIN),
+    private readonly vars: Partial<Env> = {},
   ) {}
 
   /** Wait for background work, such as caching and pins. */
@@ -30,7 +32,7 @@ export class Browser {
 
   get env() {
     const ASSETS = { fetch: async () => new Response('<!doctype html><html><head><title>mapr</title></head><body></body></html>', { headers: { 'content-type': 'text/html', etag: '"x"' } }) } as unknown as Fetcher;
-    return { ...env, ASSETS, AI: { run: async (model: string, input: any) => this.ai(model, input) } as unknown as Ai };
+    return { ...env, ...this.vars, ASSETS, AI: { run: async (model: string, input: any) => this.ai(model, input) } as unknown as Ai };
   }
 
   async fetch(path: string, init: RequestInit & { json?: unknown } = {}): Promise<Response> {
@@ -77,11 +79,15 @@ export class Browser {
 
 export type Handler = (url: URL, init: RequestInit | undefined) => Response | Promise<Response>;
 
-/** Stand in for the ingest server. Keys are path prefixes. */
+/** Stand in for the ingest server. Keys are path prefixes, or whole URLs for any other server. */
 export function ingestServer(routes: Record<string, Handler>) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
-    if (url.origin !== 'https://ingest.test') throw new Error(`unexpected request to ${url.origin}`);
+    if (url.origin !== 'https://ingest.test') {
+      const other = Object.keys(routes).find((p) => url.href.startsWith(p));
+      if (!other) throw new Error(`unexpected request to ${url.origin}`);
+      return routes[other]!(url, init);
+    }
     if (new Headers(init?.headers).get('authorization') !== 'Bearer test-token') return new Response(null, { status: 401 });
     const hit = Object.keys(routes).find((p) => url.pathname.startsWith(p));
     return hit ? routes[hit]!(url, init) : Response.json({ error: 'not found' }, { status: 404 });

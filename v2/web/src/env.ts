@@ -11,6 +11,8 @@ export interface Env {
   INGEST_URL: string;
   /** Secret: `wrangler secret put INGEST_TOKEN`. */
   INGEST_TOKEN: string;
+  /** Secret: the key that signs push notifications, a P-256 private JWK. Without it they are off. */
+  VAPID_KEY?: string;
 }
 
 type MaprEnv = Env;
