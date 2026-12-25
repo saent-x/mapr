@@ -47,6 +47,12 @@ export interface MaprEvent extends DeskEvent {
   sources: EventSource[];
 }
 
+/** Two events turned out to be one story: `id` became part of `into`. */
+export interface Merge {
+  id: number;
+  into: number;
+}
+
 export type ScoredEvent = DeskEvent & { score: number };
 
 /** An event as an answer, a brief or a report cites it. Kept with the text, so it outlives the event. */

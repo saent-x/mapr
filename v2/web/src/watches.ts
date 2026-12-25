@@ -1,6 +1,7 @@
 // Watches: a question that keeps being asked. Places, categories and severity are matched as each
 // sync brings news. Free words need meaning, so those watches go through the server's search
 // every five minutes and Clef decides on each candidate. An event alerts once per watch.
+import { moveCopies, refreshCopies } from './copies';
 import type { Env } from './env';
 import { archive } from './events';
 import { Failure } from './http';
@@ -90,28 +91,12 @@ async function raise(env: Env, matches: Array<{ watch: WatchRow; event: DeskEven
   return raised;
 }
 
-/** Bring the copies in alerts and saved events up to date: the English headline and the summary arrive minutes after the news. */
-async function refreshCopies(db: D1Database, events: string[]): Promise<void> {
-  for (let i = 0; i < events.length; i += 500) {
-    const page = `[${events.slice(i, i + 500).join(',')}]`;
-    await db.batch(
-      ['alerts', 'saved'].map((table) =>
-        db
-          .prepare(
-            `WITH news AS MATERIALIZED (SELECT json_extract(value, '$.id') AS id, value AS event FROM json_each(?))
-             UPDATE ${table} SET event = (SELECT news.event FROM news WHERE news.id = ${table}.event_id) WHERE event_id IN (SELECT id FROM news)`,
-          )
-          .bind(page),
-      ),
-    );
-  }
-}
-
-/** Check new and changed events against the watches that are filters only. */
+/** Bring what accounts hold up to date with the news, and check it against the watches that are filters only. */
 export async function matchFilters(env: Env, now: number): Promise<number> {
   const live = hub(env);
   const news = await live.unmatched();
-  if (!news.events.length) return 0;
+  if (!news.events.length && !news.merges.length) return 0;
+  await moveCopies(env.DB, news.merges);
   await refreshCopies(env.DB, news.events);
   const { results } = await env.DB.prepare("SELECT * FROM watches WHERE notify = 1 AND text = ''").all<WatchRow>();
   const events = results.length ? news.events.map((e) => JSON.parse(e) as DeskEvent) : [];
@@ -120,7 +105,7 @@ export async function matchFilters(env: Env, now: number): Promise<number> {
     results.flatMap((watch) => events.filter((e) => fits(watch, e)).map((event) => ({ watch, event }))),
     now,
   );
-  await live.matched(news.seq);
+  await live.matched(news.seq, news.merges.at(-1)?.n);
   return raised;
 }
 
