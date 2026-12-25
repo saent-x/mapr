@@ -4,29 +4,49 @@
 
 ```sh
 curl -s https://mapr.stbrn.studio/healthz        # Worker: age of the snapshot and number of events
-curl -s https://mapr-api.stbrn.studio/healthz    # server: database, last poll, feeds, queue
+curl -s https://mapr-api.stbrn.studio/healthz    # server: does it reach its database
 ```
 
 - `snapshot_age_s` grows while nothing changes upstream. More than an hour points to the server or the tunnel.
-- `last_poll.finishedAt` should be less than 35 minutes old.
-- `sources.skipped` counts feeds that failed too often. They are tried again once a day.
-- A large `queue.ready` is normal, because triage waits for the daily AI allowance. `queue.dead` should be 0.
+- The server answers `{"ok":true}` as long as it reaches its database.
+
+The details need the API token, so ask on the server:
+
+```sh
+curl -s -H "Authorization: Bearer $(sudo cat /data/mapr/secrets/api_token)" http://127.0.0.1:8787/v1/status | jq
+```
+
+- `version` is the commit that runs.
+- `last_article_at` should be a few minutes old, and `unclustered.oldest_min` under 10.
+- `sources` counts the feeds that are `ok`, `slow` and `down`. `/v1/sources` lists them with their last error.
+- `queue` shows what waits for each step. A long `triage` queue is normal, because it waits for the daily AI allowance. `failed` should be 0.
 
 ## Deploy the server
 
-Everything on the server lives under `/data/mapr`: `src` (this repository), `pg`, `secrets` and `models`. Keep the root drive clear, because it is small.
+From a checkout on a machine with SSH access to the server:
 
-1. Copy the repository to `/data/mapr/src`.
-2. On the server:
+```sh
+v2/deploy/stbrn-studios/push.sh           # or push.sh <commit>
+```
 
-   ```sh
-   cd /data/mapr/src/v2/deploy/stbrn-studios
-   bash deploy.sh
-   ```
+It copies the committed files to `/data/mapr/src` and runs `deploy.sh` there. That script can be run again safely. It creates missing secrets, builds the images, fetches the models and builds the gazetteer when they are missing or out of date, dumps the database if there is a migration to apply, restarts what changed and loads the feed list. The server's `.env` stays as it is.
 
-The script can be run again safely. It creates missing secrets, builds the images, applies new migrations, loads the feed list and restarts what changed. The first run also downloads the models and builds the gazetteer, which takes a while.
+Everything on the server lives under `/data/mapr`: `src`, `pg`, `backups`, `secrets` and `models`. Keep the root drive clear, because it is small. Each deploy leaves build layers behind. Clear them now and then with `docker builder prune`.
 
-Each deploy leaves old image layers behind. Clear them now and then with `docker builder prune`.
+## Change the feeds
+
+Edit `v2/sources/sources.json` and deploy. The database follows the file: new feeds are added, changed ones updated, and feeds that left are removed, or switched off while reports still refer to them.
+
+## Backups
+
+A dump of everything but article text is made at 03:30 UTC each night in `/data/mapr/backups`, and the last seven are kept. A deploy with a migration first makes a full one, `before-<commit>.dump`, which stays until you delete it. To restore one:
+
+```sh
+cd /data/mapr/src/v2/deploy/stbrn-studios
+docker compose stop ingestor
+docker compose exec backup bash -c 'PGPASSWORD=$(cat /run/secrets/pg_password) pg_restore --clean --if-exists -d mapr /backups/<file>'
+docker compose start ingestor
+```
 
 ## Deploy the desk
 
@@ -53,7 +73,7 @@ Never put a secret in this repository, in a chat or on a command line.
 Add a numbered file to `v2/db/migrations`. The ingestor applies it when it starts.
 
 - Never edit a file that has already run.
-- Write it so that it can run twice (`IF NOT EXISTS`, `CREATE OR REPLACE`). On a new database, Postgres runs every file once and then the ingestor runs them again.
+- Write it so that it can run twice (`IF NOT EXISTS`, `CREATE OR REPLACE`).
 
 ## When something breaks
 
@@ -62,5 +82,6 @@ Add a numbered file to `v2/db/migrations`. The ingestor applies it when it start
 | The desk says Offline | The Worker's `/healthz`, then the Worker's logs in the Cloudflare dashboard |
 | No new events | The server's `/healthz`. If the last poll is recent, look for `clustering stalled` in `docker compose logs ingestor` and check the embedder |
 | New events have no category or severity | The AI allowance is spent, or the Workers AI token was rejected. The ingestor's log says which |
+| Headlines stay in the outlet's language | `docker compose logs writer`, and `queue.write` in `/v1/status`. One event takes 10 to 20 seconds |
 | Events have no place | `docker compose logs embedder`. The gazetteer or the name model may still be loading |
 | The disk is filling up | `docker system df`, then `docker builder prune` |
