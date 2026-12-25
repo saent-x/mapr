@@ -1,0 +1,268 @@
+/* The map fills the stage. The margins carry the lists; the input sits under the map's centre. */
+.d-stage {
+  --left: 284px;
+  --right: 268px;
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+  background: var(--surface);
+}
+.d-stage:has(.d-left > .m-answer) {
+  --left: 372px;
+}
+.d-stage:has(.d-right > .m-card) {
+  --right: 392px;
+}
+.d-map {
+  position: absolute;
+  inset: 0;
+}
+.d-nomap {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.d-left {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 3;
+  width: var(--left);
+  display: flex;
+  flex-direction: column;
+  border-right: var(--hair);
+  background: var(--surface);
+}
+.d-left > :first-child {
+  min-height: 0;
+  flex: 1;
+}
+.d-left > .m-feed .m-panel__head {
+  height: 44px;
+  padding: 0 var(--space-4);
+  flex: none;
+  border-bottom: var(--hair);
+}
+.d-left .m-feed__list {
+  padding: 5px var(--space-4);
+}
+.d-left > .m-answer {
+  padding: 0 var(--space-4) var(--space-4);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.d-left > .m-answer > .m-panel__head,
+.d-right > .m-card > .m-panel__head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--space-2) 0;
+  background: var(--surface);
+}
+.d-left > .m-timeline {
+  padding: 6px var(--space-4) 10px;
+  flex: none;
+  border-top: var(--hair);
+}
+.d-right > .m-layers {
+  position: absolute;
+  top: var(--space-4);
+  right: var(--space-4);
+  z-index: 3;
+  max-height: calc(100% - 180px);
+  overflow: auto;
+}
+.d-right > .m-card {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 4;
+  width: var(--right);
+  padding: 0 var(--space-4) var(--space-6);
+  border-left: var(--hair);
+  background: var(--surface);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.d-ask {
+  position: absolute;
+  right: var(--right);
+  bottom: var(--space-6);
+  left: var(--left);
+  z-index: 5;
+  padding: 0 var(--space-6);
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.d-ask > * {
+  pointer-events: auto;
+}
+.d-zoom {
+  position: absolute;
+  right: var(--space-4);
+  bottom: var(--space-6);
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+}
+.d-zoom .m-btn + .m-btn {
+  margin-top: -1px;
+}
+@media (max-width: 1100px) {
+  .d-stage {
+    --left: 260px;
+  }
+  .d-stage:has(.d-left > .m-answer) {
+    --left: 320px;
+  }
+  .d-stage:has(.d-right > .m-card) {
+    --right: 340px;
+  }
+}
+
+/* ---------- phone ---------- */
+.d-sheet {
+  position: absolute;
+  right: 0;
+  left: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  border-top: var(--edge);
+  background: var(--surface);
+  transition: height var(--move);
+}
+.d-sheet.is-held {
+  transition: none;
+}
+.d-sheet__grip {
+  position: relative;
+  min-height: 24px;
+  flex: none;
+  cursor: grab;
+  touch-action: none;
+}
+.d-sheet__bar {
+  width: 64px;
+  height: 24px;
+  padding: 0;
+  position: absolute;
+  top: 0;
+  left: 50%;
+  border: 0;
+  background: none;
+  transform: translateX(-50%);
+}
+.d-sheet__bar::before {
+  content: '';
+  position: absolute;
+  top: 7px;
+  left: 50%;
+  width: 32px;
+  height: 3px;
+  background: var(--ink-3);
+  transform: translateX(-50%);
+}
+.d-tabs {
+  height: 51px;
+  padding: 11px var(--space-4) 0;
+  display: flex;
+  gap: var(--space-6);
+}
+.d-tabs button {
+  padding: 0;
+  height: 40px;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: var(--type-row);
+}
+.d-tabs button[aria-selected='true'] {
+  color: var(--ink);
+  text-decoration: underline 1px;
+  text-underline-offset: 4px;
+}
+.d-sheet__body {
+  min-height: 0;
+  padding: 0 var(--space-4) var(--space-4);
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.d-sheet__body .m-panel {
+  width: auto;
+  padding: 0;
+  border: 0;
+}
+.d-dock {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 5;
+  height: 72px;
+  padding: 10px var(--space-3);
+  display: flex;
+  border-top: var(--hair);
+  background: var(--surface);
+}
+.d-dock .m-chat {
+  box-shadow: none;
+}
+.d-dock .m-ask {
+  max-width: none;
+}
+.d-dock .m-ideas {
+  right: 0;
+  left: 0;
+}
+@media (max-width: 760px) {
+  .d-map {
+    bottom: 72px;
+  }
+  .d-zoom {
+    top: var(--space-3);
+    right: var(--space-3);
+    bottom: auto;
+  }
+  .d-zoom .m-btn {
+    width: 40px;
+    height: 40px;
+  }
+  :root {
+    --type-row: 500 14px/20px var(--sans);
+  }
+  .m-nav {
+    gap: var(--space-3);
+  }
+  .m-status__more {
+    display: none;
+  }
+  .m-chat input,
+  .m-input {
+    font-size: 16px;
+  }
+  .m-rowbtn,
+  .m-countries button {
+    min-height: 36px;
+  }
+  .m-toggles button {
+    height: 40px;
+  }
+  .m-chip {
+    height: 34px;
+    padding: 0 var(--space-3);
+  }
+  .m-btn--quiet {
+    width: 40px;
+    height: 40px;
+  }
+  .m-actions {
+    margin-right: -10px;
+    gap: 0;
+  }
+  .m-toasts {
+    bottom: 136px;
+  }
+}

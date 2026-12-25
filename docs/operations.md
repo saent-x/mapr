@@ -3,11 +3,11 @@
 ## Is it working?
 
 ```sh
-curl -s https://mapr.stbrn.studio/healthz        # Worker: age of the snapshot and number of events
+curl -s https://mapr.stbrn.studio/healthz        # Worker: seconds since the last good sync, number of events
 curl -s https://mapr-api.stbrn.studio/healthz    # server: does it reach its database
 ```
 
-- `snapshot_age_s` grows while nothing changes upstream. More than an hour points to the server or the tunnel.
+- `sync_age_s` should stay under 120. After 10 minutes without a good sync the Worker answers 503, and the server or the tunnel is the place to look.
 - The server answers `{"ok":true}` as long as it reaches its database.
 
 The details need the API token, so ask on the server:
@@ -54,6 +54,7 @@ docker compose start ingestor
 cd v2/web
 pnpm install
 pnpm test
+pnpm exec wrangler d1 migrations apply mapr --remote   # when v2/web/migrations has a new file
 pnpm exec wrangler deploy
 ```
 
@@ -65,12 +66,15 @@ If a change touches both sides, deploy the server first. The desk ignores fields
 | --- | --- |
 | Database password, API token, Workers AI token, tunnel token | One file each in `/data/mapr/secrets`, readable only by the container's user |
 | `INGEST_TOKEN`, the same value as the API token | `wrangler secret put INGEST_TOKEN` in `v2/web` |
+| `VAPID_KEY`, which signs push notifications | `v2/web/README.md` says how to make it |
 
 Never put a secret in this repository, in a chat or on a command line.
 
-## Change the database
+## Change a database
 
-Add a numbered file to `v2/db/migrations`. The ingestor applies it when it starts.
+**Accounts (D1).** Add a numbered file to `v2/web/migrations` and apply it before deploying the Worker.
+
+**Events (Postgres).** Add a numbered file to `v2/db/migrations`. The ingestor applies it when it starts.
 
 - Never edit a file that has already run.
 - Write it so that it can run twice (`IF NOT EXISTS`, `CREATE OR REPLACE`).
@@ -80,8 +84,10 @@ Add a numbered file to `v2/db/migrations`. The ingestor applies it when it start
 | What you see | Where to look |
 | --- | --- |
 | The desk says Offline | The Worker's `/healthz`, then the Worker's logs in the Cloudflare dashboard |
-| No new events | The server's `/healthz`. If the last poll is recent, look for `clustering stalled` in `docker compose logs ingestor` and check the embedder |
+| No new events | `/v1/status` on the server. If `last_article_at` is recent and `unclustered.oldest_min` grows, the embedder is the place to look, else `docker compose logs ingestor` |
 | New events have no category or severity | The AI allowance is spent, or the Workers AI token was rejected. The ingestor's log says which |
 | Headlines stay in the outlet's language | `docker compose logs writer`, and `queue.write` in `/v1/status`. One event takes 10 to 20 seconds |
+| Answers say they are paused | The Worker's share of the AI allowance is spent. It returns at 00:00 UTC |
+| Search and answers fail, but the desk is live | The server's `/healthz` and the tunnel. The desk keeps its own copy of the last 24 hours |
 | Events have no place | `docker compose logs embedder`. The gazetteer or the name model may still be loading |
 | The disk is filling up | `docker system df`, then `docker builder prune` |
