@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { choose } from '../src/ask';
-import { ASKS_PER_DAY, NEURON_CAPS, NEURONS_PER_DAY } from '../src/quota';
+import { choose, combine } from '../src/ask';
+import { ASKS_PER_DAY, NEURONS_PER_DAY, reserveNeurons, SHARES, type Payer } from '../src/quota';
 import { utcDay } from '../src/util';
 import { live } from './fixtures';
 import { aiStream, Browser, ingestServer, readSse } from './helpers';
@@ -20,6 +20,31 @@ describe('choose', () => {
     expect(ids).toHaveLength(12);
     expect(ids).not.toContain(20);
     expect(choose([])).toEqual([]);
+  });
+});
+
+describe('combine', () => {
+  const hit = (id: number, score: number) => ({ ...live(id), score });
+  it('ranks two readings of a question by the better score, and leaves one as it came', () => {
+    expect(combine([[hit(1, 0.4), hit(2, 0.6)]]).map((h) => h.id)).toEqual([1, 2]);
+    expect(combine([[hit(1, 0.4), hit(2, 0.35)], [hit(3, 0.6), hit(1, 0.5)]]).map((h) => [h.id, h.score])).toEqual([[3, 0.6], [1, 0.5], [2, 0.35]]);
+  });
+});
+
+describe('reserveNeurons', () => {
+  const day = utcDay(Date.now());
+  const use = (payer: string, n: number) => env.DB.prepare('INSERT OR REPLACE INTO ai_usage VALUES (?, ?, ?)').bind(day, payer, n).run();
+  const can = (payer: Payer, n: number) => reserveNeurons(env.DB, payer, n, Date.now()).then(async (settle) => (await settle(0), true), () => false);
+
+  it('lets no kind of work take what is kept for the others', async () => {
+    expect(await can('signedIn', SHARES.signedIn.most)).toBe(true);
+    expect(await can('signedIn', SHARES.signedIn.most + 1)).toBe(false);
+    await use('signedIn', SHARES.signedIn.most);
+    expect(await can('signedOut', 1)).toBe(false);
+    expect([await can('brief', SHARES.brief.most), await can('watch', SHARES.watch.kept), await can('watch', SHARES.watch.kept + 1)]).toEqual([true, true, false]);
+    await use('signedIn', 0);
+    await use('signedOut', SHARES.signedOut.most);
+    expect([await can('signedOut', 1), await can('signedIn', SHARES.signedIn.kept), await can('signedIn', SHARES.signedIn.kept + 1)]).toEqual([false, true, false]);
   });
 });
 
@@ -56,19 +81,25 @@ describe('POST /api/ask', () => {
   });
 
   it('carries the earlier answer into a follow-up', async () => {
-    const http = server();
+    server();
     const prompts: string[] = [];
     const b = new Browser((_, input) => (prompts.push(input.messages[1].content), aiStream(['Fire [11].'])));
     const first = (await readSse(await ask(b, { q: 'Izmir fire?' }))).at(-1)!;
+    const http = ingestServer({ '/v1/search': () => Response.json({ events: [{ ...live(33, { title: 'Ferry late' }), score: 0.5 }] }) });
     await (await ask(b, { q: 'Who is hurt?', after: first.data.id })).text();
     expect(prompts[1]).toContain('Earlier question: Izmir fire?\nEarlier answer: Fire .');
-    expect(new URL(String(http.mock.calls[1]![0])).searchParams.get('q')).toBe('Izmir fire? Who is hurt?');
+    // The search no longer finds the fire, but the earlier answer rests on it.
+    expect(prompts[1]).toContain('[33] Ferry late');
+    expect(prompts[1]).toContain('[11] Fire in Izmir');
+    expect(prompts[1]).not.toContain('[22]');
+    expect(http.mock.calls.slice(-2).map(([url]) => new URL(String(url)).searchParams.get('q'))).toEqual(['Who is hurt?', 'Izmir fire? Who is hurt?']);
   });
 
-  it('answers without the model when nothing matches', async () => {
+  it('answers without the model when nothing matches, and does not count the question', async () => {
     ingestServer({ '/v1/search': () => Response.json({ events: [] }) });
     const events = await readSse(await ask(new Browser(), { q: 'Unicorns on Mars' }));
     expect(events.map((e) => e.event)).toEqual(['sources', 'delta', 'done']);
+    expect(events.at(-1)!.data.usage.asks_used).toBe(0);
     expect(await neurons()).toBeNull();
   });
 
@@ -84,7 +115,7 @@ describe('POST /api/ask', () => {
   it('pauses when the day’s neurons are gone, visitors first, and does not count the question', async () => {
     server();
     const day = utcDay(Date.now());
-    await env.DB.prepare('INSERT INTO ai_usage VALUES (?, ?, ?)').bind(day, 'signedOut', NEURON_CAPS.signedOut).run();
+    await env.DB.prepare('INSERT INTO ai_usage VALUES (?, ?, ?)').bind(day, 'signedOut', SHARES.signedOut.most).run();
     const visitor = new Browser(() => aiStream(['Fire [11].']));
     const res = await ask(visitor, { q: 'Izmir?' });
     expect(res.status).toBe(503);
@@ -96,7 +127,7 @@ describe('POST /api/ask', () => {
     expect((await readSse(await ask(member, { q: 'Izmir?' }))).at(-1)!.event).toBe('done');
 
     // The whole share is gone: nobody gets more, whoever used it.
-    await env.DB.prepare('INSERT INTO ai_usage VALUES (?, ?, ?)').bind(day, 'watch', NEURONS_PER_DAY - NEURON_CAPS.signedOut).run();
+    await env.DB.prepare('INSERT INTO ai_usage VALUES (?, ?, ?)').bind(day, 'watch', NEURONS_PER_DAY - SHARES.signedOut.most).run();
     expect((await ask(member, { q: 'Ankara?' })).status).toBe(503);
   });
 

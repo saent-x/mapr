@@ -32,6 +32,8 @@ const CHECK_NEURONS = 1.5;
 /** Cosine similarity below which an event cannot be about the watch. True matches start near 0.45; half of all news is under 0.3. */
 const NEAR = 0.42;
 const CANDIDATES = 50;
+/** A round ends before the next one starts. What is left comes first there. */
+const ROUND = 4 * MINUTE;
 export const ALERT_TTL = 30 * DAY;
 
 export const toWatch = (r: WatchRow): Watch => ({
@@ -113,8 +115,10 @@ export async function matchFilters(env: Env, now: number): Promise<number> {
 export async function matchText(env: Env, now: number): Promise<number> {
   const { results } = await env.DB.prepare("SELECT * FROM watches WHERE notify = 1 AND text <> '' ORDER BY checked_to LIMIT 50").all<WatchRow>();
   const ingest = archive(env);
+  const end = Date.now() + ROUND;
   let raised = 0;
   for (const w of results) {
+    if (Date.now() > end) break;
     try {
       const { events } = await ingest.search({
         q: w.text,
@@ -136,6 +140,7 @@ export async function matchText(env: Env, now: number): Promise<number> {
         : new Set<number>();
       for (const { score: _, sources, ...event } of open) {
         if (seen.has(event.id)) continue;
+        if (Date.now() > end) return raised;
         const settle = await reserveNeurons(env.DB, 'watch', CHECK_NEURONS, now);
         const { yes, neurons } = await decide(
           env,

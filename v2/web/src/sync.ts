@@ -48,7 +48,7 @@ export async function runSync({ ingest, hub, now, pageLimit = 500, maxPages = 20
     out.more = page.more && page.events.length > 0;
     cursor = page.next;
 
-    const upsert = page.events.filter((e) => e.relevant === true);
+    const upsert = page.events.filter((e) => e.relevant === true).map(({ merged_into: _, ...e }) => e);
     // Unscored events wait for their verdict; one that was relevant and no longer is has to go.
     const drop = page.events.filter((e) => e.relevant !== true).map((e) => e.id);
     const merges = page.events.flatMap((e) => (e.merged_into ? [{ id: e.id, into: e.merged_into }] : []));

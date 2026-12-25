@@ -6,7 +6,7 @@ import { pick, writeBrief } from '../src/brief';
 import type { ChangedEvent } from '../src/ingest';
 import { hub } from '../src/live';
 import { syncPins } from '../src/pins';
-import { NEURON_CAPS } from '../src/quota';
+import { SHARES } from '../src/quota';
 import type { Alert, Brief, SavedEvent } from '../src/types';
 import { DAY, MINUTE, utcDay } from '../src/util';
 import { matchText } from '../src/watches';
@@ -75,12 +75,14 @@ describe('events that turn out to be one story', () => {
     for (const b of [ada, bob]) await b.settled();
 
     // 1 became part of 2, which then became part of 3.
-    page = [merged(1, 2), merged(2, 3), live(3, { title: 'One story', source_count: 9 })];
+    page = [merged(1, 2), merged(2, 3), { ...live(3, { title: 'One story', source_count: 9 }), merged_into: null }];
     await tick(env, Date.now());
     expect(await savedBy(ada)).toEqual([[3, 'One story', 'from three\nfrom one']]);
     expect(await savedBy(bob)).toEqual([[3, 'One story', '']]);
     expect((await alertsOf(ada)).map((a) => a.event.id).sort()).toEqual([3, 4]);
-    expect(JSON.parse((await hub(env).window(Date.now())).body).events.map((e: { id: number }) => e.id).sort()).toEqual([3, 4]);
+    const desk = (await hub(env).window(Date.now())).body;
+    expect(JSON.parse(desk).events.map((e: { id: number }) => e.id).sort()).toEqual([3, 4]);
+    expect(desk).not.toContain('merged_into');
 
     pins.length = 0;
     await syncPins(env);
@@ -146,7 +148,7 @@ describe('watches with free words', () => {
   it('hold the news while the day’s neurons are gone, then catch up', async () => {
     const { b, asked } = await setup();
     const before = await env.DB.prepare('SELECT checked_to FROM watches').first('checked_to');
-    await env.DB.prepare('INSERT INTO ai_usage VALUES (?, ?, ?)').bind(utcDay(Date.now()), 'watch', NEURON_CAPS.watch).run();
+    await env.DB.prepare('INSERT INTO ai_usage VALUES (?, ?, ?)').bind(utcDay(Date.now()), 'watch', SHARES.watch.most).run();
     expect(await matchText(b.env, Date.now())).toBe(0);
     expect(asked).toEqual([]);
     expect(await env.DB.prepare('SELECT checked_to FROM watches').first('checked_to')).toBe(before);
