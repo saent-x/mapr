@@ -24,7 +24,7 @@ Every value is a token in [`v2/web/src/client/styles/tokens.css`](v2/web/src/cli
 
 - Geist for names and prose. Geist Mono for every number, time and coordinate, with tabular figures.
 - Both fonts carry Latin, Cyrillic and Vietnamese. Headlines in other scripts use the reader's own fonts and their own direction.
-- Use the `type-*` tokens. There are nine, from 11px data to the 28px page title.
+- Use the `type-*` tokens. There are eight, from 11px data to the 28px page title.
 
 ## Shape and space
 
