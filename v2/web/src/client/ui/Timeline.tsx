@@ -71,7 +71,7 @@ export function Timeline() {
         viewBox={`0 0 ${W} ${H}`}
         class="m-chart"
         role="slider"
-        tabIndex={0}
+        tabindex={0}
         aria-label="Moment shown"
         aria-valuemin={start}
         aria-valuemax={now.value}

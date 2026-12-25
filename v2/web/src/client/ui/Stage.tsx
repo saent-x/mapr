@@ -28,6 +28,8 @@ interface Hover {
 const hover = signal<Hover | null>(null);
 export const view = signal<MapView | null>(null);
 const unsupported = signal(false);
+/** The whole map is in view. */
+const whole = signal(true);
 
 function pads(): Pads {
   if (s.phone.value) return { l: 12, r: 12, t: 12, b: sheetPad.value };
@@ -99,6 +101,7 @@ export function Stage() {
           },
           onHover: (h) => (hover.value = h),
           onMove: () => (hover.value = null),
+          onWhole: (w) => (whole.value = w),
         },
         { ...s.layers.value },
         s.mode.value,
@@ -197,7 +200,14 @@ export function Stage() {
       <div class="d-map" ref={host} />
       {unsupported.value && <p class="d-nomap">This browser cannot draw the map.</p>}
       {s.phone.value ? (
-        <Sheet />
+        <>
+          {!whole.value && (
+            <div class="d-zoom">
+              <IconButton icon="home" label="Whole map" onClick={() => view.value?.home()} />
+            </div>
+          )}
+          <Sheet />
+        </>
       ) : (
         <>
           <div class="d-left">

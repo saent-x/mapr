@@ -21,13 +21,13 @@ const kind = computed(() => (selectedId.value !== null ? 'event' : spot.value ? 
 /** The time chart is short: it leaves the map the room to replay in. */
 const half = computed(() => (kind.value === 'tabs' && tab.value === 'time' ? 224 : Math.round(room.value * 0.46)));
 const height = computed(() => (stop.value === 'strip' ? STRIP : stop.value === 'half' ? half.value : room.value - DOCK - 8));
-/** How much of the map's foot the sheet and the input cover. A full sheet hides the map, so it counts as half. */
-export const sheetPad = computed(() => DOCK + 12 + Math.min(height.value, half.value));
+/** How much of the map's foot the sheet covers. A full sheet hides the map, so it counts as half. */
+export const sheetPad = computed(() => 12 + Math.min(height.value, half.value));
 
 export function Sheet() {
   const box = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ y: number; h: number; t: number; moved: number } | null>(null);
+  const drag = useRef<{ y: number; h: number; t: number } | null>(null);
   const k = kind.value;
   const key = k === 'event' ? `e${selectedId.value}` : k === 'answer' ? `q${query.value!.text}` : k === 'spot' ? spot.value : 'tabs';
 
@@ -59,22 +59,22 @@ export function Sheet() {
           onPointerDown={(e) => {
             if ((e.target as Element).closest('button')) return;
             e.currentTarget.setPointerCapture(e.pointerId);
-            drag.current = { y: e.clientY, h: box.current!.offsetHeight, t: e.timeStamp, moved: 0 };
+            drag.current = { y: e.clientY, h: box.current!.offsetHeight, t: e.timeStamp };
             box.current!.classList.add('is-held');
           }}
           onPointerMove={(e) => {
             const d = drag.current;
             if (!d) return;
-            d.moved = d.y - e.clientY;
-            box.current!.style.height = `${Math.max(STRIP, Math.min(room.value - DOCK - 8, d.h + d.moved))}px`;
+            box.current!.style.height = `${Math.max(STRIP, Math.min(room.value - DOCK - 8, d.h + d.y - e.clientY))}px`;
           }}
           onPointerUp={(e) => {
             const d = drag.current;
             drag.current = null;
             box.current!.classList.remove('is-held');
             if (!d) return;
-            if (Math.abs(d.moved) < 5) stop.value = stop.value === 'strip' ? 'half' : 'strip';
-            else stop.value = settle(d.h + d.moved, d.moved / Math.max(1, e.timeStamp - d.t));
+            const moved = d.y - e.clientY;
+            if (Math.abs(moved) < 5) stop.value = stop.value === 'strip' ? 'half' : 'strip';
+            else stop.value = settle(d.h + moved, moved / Math.max(1, e.timeStamp - d.t));
             box.current!.style.height = `${height.value}px`;
           }}
         >

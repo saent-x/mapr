@@ -53,6 +53,8 @@ export interface Hands {
   onHover(hit: { mark: string | null; country: string | null; x: number; y: number } | null): void;
   /** The person moved the map themselves. */
   onMove(): void;
+  /** The whole map is in view, or not any more. */
+  onWhole(whole: boolean): void;
 }
 
 const EMPTY: Scene = { marks: [], flows: [], fresh: null, focus: null, callouts: [], tint: new Map(), asked: false, time: null };
@@ -835,7 +837,10 @@ export class MapView {
     return lively;
   }
 
+  private whole = true;
   private layoutLabels() {
+    const whole = this.cam.scale < this.homeScale() * 1.15;
+    if (whole !== this.whole) this.hands.onWhole((this.whole = whole));
     const k = this.altOf();
     for (const t of this.tips.values()) t.alt = (this.stemHeights.get(t.key) ?? 0) * k;
     const show = this.layers.labels;

@@ -218,6 +218,18 @@
   left: 0;
 }
 @media (max-width: 760px) {
+  .d-map {
+    bottom: 72px;
+  }
+  .d-zoom {
+    top: var(--space-3);
+    right: var(--space-3);
+    bottom: auto;
+  }
+  .d-zoom .m-btn {
+    width: 40px;
+    height: 40px;
+  }
   :root {
     --type-row: 500 14px/20px var(--sans);
   }

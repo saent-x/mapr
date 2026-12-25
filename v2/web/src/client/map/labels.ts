@@ -187,7 +187,8 @@ export class Labels {
         b.textContent = m.count.toLocaleString('en');
         el.replaceChildren(document.createTextNode(m.name), b);
       }, m.at, m.alt);
-      const right: Box = [p.x + 4, p.y - n.h / 2, p.x + 4 + n.w, p.y + n.h / 2];
+      // 24px apart, so each is a fair target
+      const right: Box = [p.x + 4, p.y - 12, p.x + 4 + n.w, p.y + 12];
       if ((!inFrame(right) || hits(right, boxes)) && m.kind !== 'focus') continue;
       boxes.push(right);
       named.add(m.name);

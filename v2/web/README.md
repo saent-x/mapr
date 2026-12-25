@@ -28,13 +28,31 @@ flowchart LR
 | `src/index.ts` | Routes and scheduled jobs |
 | `src/live.ts`, `src/sync.ts` | The hub and the sync that feeds it |
 | `src/ask.ts`, `src/brief.ts`, `src/watches.ts` | Everything that uses a model |
-| `src/push.ts`, `src/client/sw.js` | Notifications for closed desks |
+| `src/push.ts`, `src/client/public/sw.js` | Notifications for closed desks |
 | `src/model.ts`, `src/quota.ts`, `src/cite.ts` | Model calls, their limits, and the citation check |
 | `src/auth.ts`, `src/account.ts`, `src/pins.ts` | Accounts and what they own |
 | `src/events.ts`, `src/ingest.ts` | One event by id, and the client for the ingest server |
 | `src/types.ts`, `src/window.ts` | Shared with the page |
-| `src/client` | The page: a three.js globe and a d3 flat map on a bundled basemap. Nothing loads from a third party. |
+| `src/client` | The page, below. Nothing loads from a third party. |
 | `migrations` | D1 tables |
+
+### The page
+
+Preact and signals for the panels, and a WebGL2 map with no map library. `state.ts` holds what the desk knows as signals, and everything on screen follows from them.
+
+| Path in `src/client` | Holds |
+| --- | --- |
+| `main.tsx`, `router.ts` | Start-up, keys, and the address: `/`, `/?q=`, `/e/:id` and the pages |
+| `state.ts` | Events, the question, filters, the chosen event, replay, and the scene the map draws |
+| `query.ts`, `geo/` | What a typed question means, and where an event is. Countries and cities from Natural Earth. |
+| `answer.ts`, `account.ts`, `notify.ts`, `api.ts` | Calls to the Worker. Signed out, watches and saved events live in the browser. |
+| `map/view.ts` | Camera flights, hands and keys, what to draw when |
+| `map/proj.ts`, `map/shaders.ts` | The projection, once in TypeScript and once on the GPU. Change both together. |
+| `map/labels.ts` | Which names, pins and callouts fit |
+| `ui/`, `pages/`, `styles/` | Panels, pages, and the design in [DESIGN.md](../../DESIGN.md) |
+| `public/` | Copied as it is: icons, manifest, headers, service worker |
+
+`pnpm build` writes the page to `dist/public`, with scripts, styles and fonts under hashed names. `scripts/make-geo.mjs` rebuilds `geo/countries.json` and `geo/places.json` from Natural Earth and is only needed when the tables should change.
 
 ## Develop
 
