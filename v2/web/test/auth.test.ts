@@ -2,6 +2,7 @@ import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { deviceName, newRecoveryCode, readRecoveryCode } from '../src/auth';
 import type { MeResponse } from '../src/types';
+import { DAY } from '../src/util';
 import { Browser } from './helpers';
 
 const me = async (b: Browser) => (await b.call<MeResponse>('GET', '/api/me')).body;
@@ -90,6 +91,36 @@ describe('passkeys', () => {
     expect((await me(lost)).user).toBeNull();
     expect((await me(b)).user?.id).toBe(user.id);
     expect((await new Browser().call('POST', '/api/auth/recover', { code: recovery_code })).status).toBe(400);
+  });
+
+  it('replaces the recovery code on request', async () => {
+    const b = new Browser();
+    const { recovery_code } = await b.signUp();
+    const { body } = await b.call<{ recovery_code: string }>('POST', '/api/me/recovery-code');
+    expect((await new Browser().call('POST', '/api/auth/recover', { code: recovery_code })).status).toBe(400);
+    expect((await new Browser().call('POST', '/api/auth/recover', { code: body.recovery_code })).status).toBe(200);
+    expect((await new Browser().call('POST', '/api/me/recovery-code')).status).toBe(401);
+  });
+
+  it('signs out one device, or all of them', async () => {
+    const phone = new Browser();
+    await phone.signUp();
+    const laptop = new Browser(undefined, phone.authenticator);
+    await laptop.signIn();
+    await phone.call('POST', '/api/auth/logout');
+    expect((await me(laptop)).user).not.toBeNull();
+    await phone.signIn();
+    await phone.call('POST', '/api/auth/logout?all=1');
+    expect((await me(laptop)).user).toBeNull();
+  });
+
+  it('keeps a desk in use signed in: the cookie and the session run out together', async () => {
+    const b = new Browser();
+    await b.signUp();
+    expect((await b.fetch('/api/me')).headers.getSetCookie()).toEqual([]);
+    await env.DB.prepare('UPDATE sessions SET expires_at = ?').bind(Date.now() + 30 * DAY).run();
+    expect((await b.fetch('/api/me')).headers.getSetCookie()[0]).toMatch(/^__Host-mapr=.*Max-Age=5184000/);
+    expect(await env.DB.prepare('SELECT expires_at FROM sessions').first<number>('expires_at')).toBeGreaterThan(Date.now() + 59 * DAY);
   });
 
   it('refuses writes from another site', async () => {

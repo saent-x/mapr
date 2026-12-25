@@ -42,7 +42,7 @@ describe('runSync', () => {
     expect(up.calls[0]).toEqual({ since: hoursAgo(24), limit: 3 });
     expect(up.calls.slice(1).every((c) => 'after' in c)).toBe(true);
     expect(r).toMatchObject({ pages: 3, received: 7, removed: 0, more: false });
-    expect(r.changed).toHaveLength(7);
+    expect(r.changed).toBe(7);
     expect(await windowIds()).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect(await live.cursor()).toBe(`${hoursAgo(4)}~7`);
   });
@@ -53,7 +53,7 @@ describe('runSync', () => {
     expect((await runSync({ ingest: up, hub: live, now: NOW })).received).toBe(0);
     up.rows[0] = ev(1, { updated_at: hoursAgo(0.5), source_count: 2 });
     const r = await runSync({ ingest: up, hub: live, now: NOW });
-    expect(r.changed.map((e) => e.id)).toEqual([1]);
+    expect(r.changed).toBe(1);
   });
 
   it('keeps unscored events out, and takes out one that turns irrelevant', async () => {
@@ -69,7 +69,7 @@ describe('runSync', () => {
 
   it('leaves out an old story whose score changed today', async () => {
     const up = fakeIngest([ev(1, { last_seen: hoursAgo(30), updated_at: hoursAgo(1) })]);
-    expect((await runSync({ ingest: up, hub: live, now: NOW })).changed).toEqual([]);
+    expect((await runSync({ ingest: up, hub: live, now: NOW })).changed).toBe(0);
     expect(await windowIds()).toEqual([]);
   });
 

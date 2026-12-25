@@ -7,11 +7,10 @@ import { hmac, iso, nextUtcMidnight, utcDay } from './util';
 
 export const ASKS_PER_DAY = { signedOut: 3, signedIn: 20 } as const;
 
-/**
- * The day's neurons at which each kind of work stops until 00:00 UTC. Staggered, so visitors
- * cannot use up what members need, and questions cannot use up what the brief and watches need.
- */
-export const NEURON_CAPS = { signedOut: 400, signedIn: 700, desk: 850 } as const;
+/** The Worker's share of the day. Past it, model work waits until 00:00 UTC. */
+export const NEURONS_PER_DAY = 850;
+/** What each kind of work may take of that share, so that none can use up what the others need. */
+export const NEURON_CAPS = { signedOut: 300, signedIn: 600, watch: 250, brief: 130 } as const;
 export type Payer = keyof typeof NEURON_CAPS;
 
 export interface Asker {
@@ -52,16 +51,21 @@ export async function returnAsk(db: D1Database, a: Asker, now: number): Promise<
 
 /**
  * Set neurons aside before a model call. Call the result with what the call really used.
- * Fails with `ai_paused` once the payer's share of the day is gone: work waits, it is never done worse.
+ * Fails with `ai_paused` once the day's share is gone: work waits, it is never done worse.
  */
 export async function reserveNeurons(db: D1Database, payer: Payer, estimate: number, now: number): Promise<(used: number) => Promise<void>> {
   const day = utcDay(now);
-  const left = await db
-    .prepare('INSERT INTO ai_usage (day, neurons) VALUES (?1, ?2) ON CONFLICT DO UPDATE SET neurons = neurons + ?2 WHERE neurons + ?2 <= ?3 RETURNING neurons')
-    .bind(day, estimate, NEURON_CAPS[payer])
+  const taken = await db
+    .prepare(
+      `INSERT INTO ai_usage (day, payer, neurons) SELECT ?1, ?2, ?3
+       WHERE ?3 + (SELECT coalesce(sum(neurons), 0) FROM ai_usage WHERE day = ?1) <= ?4
+         AND ?3 + (SELECT coalesce(sum(neurons), 0) FROM ai_usage WHERE day = ?1 AND payer = ?2) <= ?5
+       ON CONFLICT DO UPDATE SET neurons = neurons + excluded.neurons RETURNING neurons`,
+    )
+    .bind(day, payer, estimate, NEURONS_PER_DAY, NEURON_CAPS[payer])
     .first<number>('neurons');
-  if (left === null) throw new Failure('ai_paused', 'Answers are paused until 00:00 UTC');
+  if (taken === null) throw new Failure('ai_paused', 'Answers are paused until 00:00 UTC');
   return async (used) => {
-    await db.prepare('UPDATE ai_usage SET neurons = max(0, neurons + ?) WHERE day = ?').bind(used - estimate, day).run();
+    await db.prepare('UPDATE ai_usage SET neurons = max(0, neurons + ?) WHERE day = ? AND payer = ?').bind(used - estimate, day, payer).run();
   };
 }

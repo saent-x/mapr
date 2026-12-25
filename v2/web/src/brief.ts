@@ -41,7 +41,7 @@ export async function writeBrief(env: Env, now: number): Promise<boolean> {
   const events = pick((await hub(env).top(80, now)).map((e) => JSON.parse(e) as MaprEvent));
   if (events.length < 5) return false;
 
-  const settle = await reserveNeurons(env.DB, 'desk', ESTIMATE, now);
+  const settle = await reserveNeurons(env.DB, 'brief', ESTIMATE, now);
   const cited = events.map(toCited);
   const filter = new CitationFilter(new Set(cited.map((e) => e.id)));
   const blocks = events.map((e, i) => eventBlock({ ...cited[i]!, summary: e.summary }));

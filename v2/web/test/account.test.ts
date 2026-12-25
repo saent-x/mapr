@@ -98,6 +98,11 @@ describe('reports', () => {
     const text = reportMarkdown({ id: '1', title: '<b>', question: 'q', text: 'x [5]', created_at: new Date(0).toISOString(), events: [{ id: 5, title: 't', place: null, country: null, severity: null, category: null, last_seen: '', source_count: 1, sources: [bad] }] });
     expect(text).toContain('[^1]: t. [x\\](javascript:1)]()');
     expect(text).toContain('# \\<b\\>');
+    bad.url = 'https://example.com/a)[b](javascript:1)';
+    const one = { id: 5, title: 't', place: null, country: null, severity: null, category: null, last_seen: '', source_count: 1, sources: [bad] };
+    const closed = reportMarkdown({ id: '1', title: 't', question: 'q', text: '<img src=x> [5]', created_at: new Date(0).toISOString(), events: [one] });
+    expect(closed).toContain('(https://example.com/a%29[b]%28javascript:1%29)');
+    expect(closed).toContain('\\<img src=x\\> [^1]');
   });
 });
 

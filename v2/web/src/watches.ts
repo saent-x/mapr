@@ -2,14 +2,13 @@
 // sync brings news. Free words need meaning, so those watches go through the server's search
 // every five minutes and Clef decides on each candidate. An event alerts once per watch.
 import type { Env } from './env';
+import { archive } from './events';
 import { Failure } from './http';
-import { Ingest } from './ingest';
 import { hub } from './live';
 import { decide } from './model';
 import { reserveNeurons } from './quota';
-import type { Alert, DeskEvent, MaprEvent, Watch } from './types';
+import type { Alert, DeskEvent, Watch } from './types';
 import { DAY, HOUR, iso, isoOrNull, log, MINUTE } from './util';
-import { toDesk } from './window';
 
 export interface WatchRow {
   id: string;
@@ -29,7 +28,9 @@ export interface WatchRow {
 /** Clef's probability at which an event counts as being about the watch. */
 const MATCH = 0.6;
 const CHECK_NEURONS = 1.5;
-const CANDIDATES = 20;
+/** Cosine similarity below which an event cannot be about the watch. True matches start near 0.45; half of all news is under 0.3. */
+const NEAR = 0.42;
+const CANDIDATES = 50;
 export const ALERT_TTL = 30 * DAY;
 
 export const toWatch = (r: WatchRow): Watch => ({
@@ -79,31 +80,36 @@ async function raise(env: Env, matches: Array<{ watch: WatchRow; event: DeskEven
     if (!fresh.length) continue;
     raised += fresh.length;
     await env.DB.batch([...new Set(fresh.map((m) => m.watch.id))].map((id) => env.DB.prepare('UPDATE watches SET last_match_at = ? WHERE id = ?').bind(now, id)));
-    for (const m of fresh) {
-      const alert: Alert = { id: m.id, watch_id: m.watch.id, watch_name: m.watch.name, event: m.event, created_at: iso(now), read_at: null };
-      await live.toUser(m.watch.user_id, { type: 'alert', alert });
-    }
+    await Promise.all(
+      fresh.map((m) => {
+        const alert: Alert = { id: m.id, watch_id: m.watch.id, watch_name: m.watch.name, event: m.event, created_at: iso(now), read_at: null };
+        return live.toUser(m.watch.user_id, { type: 'alert', alert });
+      }),
+    );
   }
   return raised;
 }
 
-/** Check what a sync brought against the watches that are filters only. */
-export async function matchFilters(env: Env, changed: MaprEvent[], now: number): Promise<number> {
-  if (!changed.length) return 0;
+/** Check new and changed events against the watches that are filters only. */
+export async function matchFilters(env: Env, now: number): Promise<number> {
+  const live = hub(env);
+  const news = await live.unmatched();
+  if (!news.events.length) return 0;
   const { results } = await env.DB.prepare("SELECT * FROM watches WHERE notify = 1 AND text = ''").all<WatchRow>();
-  if (!results.length) return 0;
-  const events = changed.map(toDesk);
-  return raise(
+  const events = results.length ? news.events.map((e) => JSON.parse(e) as DeskEvent) : [];
+  const raised = await raise(
     env,
     results.flatMap((watch) => events.filter((e) => fits(watch, e)).map((event) => ({ watch, event }))),
     now,
   );
+  await live.matched(news.seq);
+  return raised;
 }
 
 /** Check news since the last round against the watches with free words. */
 export async function matchText(env: Env, now: number): Promise<number> {
   const { results } = await env.DB.prepare("SELECT * FROM watches WHERE notify = 1 AND text <> '' ORDER BY checked_to LIMIT 50").all<WatchRow>();
-  const ingest = new Ingest(env.INGEST_URL, env.INGEST_TOKEN);
+  const ingest = archive(env);
   let raised = 0;
   for (const w of results) {
     try {
@@ -117,7 +123,7 @@ export async function matchText(env: Env, now: number): Promise<number> {
         limit: CANDIDATES,
         sources: 2,
       });
-      const open = events.filter((e) => fits(w, e));
+      const open = events.filter((e) => e.score >= NEAR && fits(w, e));
       const seen = open.length
         ? new Set(
             (await env.DB.prepare(`SELECT event_id FROM watch_checks WHERE watch_id = ? AND event_id IN (${open.map(() => '?').join(',')})`).bind(w.id, ...open.map((e) => e.id)).all<{ event_id: number }>()).results.map(
@@ -127,7 +133,7 @@ export async function matchText(env: Env, now: number): Promise<number> {
         : new Set<number>();
       for (const { score: _, sources, ...event } of open) {
         if (seen.has(event.id)) continue;
-        const settle = await reserveNeurons(env.DB, 'desk', CHECK_NEURONS, now);
+        const settle = await reserveNeurons(env.DB, 'watch', CHECK_NEURONS, now);
         const { yes, neurons } = await decide(
           env,
           { event: event.title, summary: event.summary ?? undefined, place: event.place ?? undefined, country: event.country ?? undefined, headlines: sources?.map((s) => s.title) },

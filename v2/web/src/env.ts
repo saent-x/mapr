@@ -4,6 +4,7 @@ export interface Env {
   LIVE: DurableObjectNamespace<LiveHub>;
   DB: D1Database;
   AI: Ai;
+  ASSETS: Fetcher;
   RL_API: RateLimit;
   RL_AUTH: RateLimit;
   RL_ASK: RateLimit;

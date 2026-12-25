@@ -14,8 +14,8 @@ export interface Change {
 }
 
 export interface Applied {
-  /** Ids whose event is new or different. */
-  changed: number[];
+  /** Events that are new or different. */
+  changed: number;
   removed: number;
 }
 
@@ -26,6 +26,8 @@ export interface HubHealth {
   seq: number;
   sockets: number;
 }
+
+type MetaKey = 'seq' | 'cursor' | 'written_at' | 'synced_at' | 'floor' | 'matched';
 
 /** Live messages go out in chunks so one socket frame stays small. */
 const CHUNK = 100;
@@ -119,7 +121,18 @@ export class LiveHub extends DurableObject<Env> {
     });
 
     if (upsert.length || remove.length) for (const m of eventMessages(seq - 1, seq, upsert, remove)) this.send(this.ctx.getWebSockets(), m);
-    return { changed: upsert.map((e) => e.id), removed: remove.length };
+    return { changed: upsert.length, removed: remove.length };
+  }
+
+  /** News the watches have not been checked against yet, as DeskEvent JSON. */
+  unmatched(): { seq: number; events: string[] } {
+    const events = this.sql.exec<{ desk: string }>('SELECT desk FROM events WHERE seq > ?', Number(this.meta('matched') ?? 0)).toArray();
+    return { seq: this.seq(), events: events.map((r) => r.desk) };
+  }
+
+  /** Called once those checks are stored, so a round that fails is done again. */
+  matched(seq: number): void {
+    this.setMeta('matched', seq);
   }
 
   /* ---------- news out ---------- */
@@ -237,12 +250,12 @@ export class LiveHub extends DurableObject<Env> {
     return Number(this.meta('seq') ?? 0);
   }
 
-  private meta(k: 'seq' | 'cursor' | 'written_at' | 'synced_at' | 'floor'): string | null {
+  private meta(k: MetaKey): string | null {
     const [r] = this.sql.exec<{ v: string }>('SELECT v FROM meta WHERE k = ?', k);
     return r?.v ?? null;
   }
 
-  private setMeta(k: 'seq' | 'cursor' | 'written_at' | 'synced_at' | 'floor', v: string | number): void {
+  private setMeta(k: MetaKey, v: string | number): void {
     this.sql.exec('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)', k, String(v));
   }
 }

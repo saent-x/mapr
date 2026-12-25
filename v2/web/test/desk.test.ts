@@ -40,6 +40,23 @@ describe('GET /api/events/:id', () => {
   });
 });
 
+describe('GET /e/:id', () => {
+  it('is the page, with the headline for whoever it is shared with', async () => {
+    await hub(env).apply({ upsert: [live(1, { title: 'Fire "in" <Izmir>', source_count: 2 })], drop: [], cursor: 'c~1', now: Date.now() });
+    const res = await new Browser().fetch('/e/1');
+    const html = await res.text();
+    expect(html).toContain('<title>Fire "in" &lt;Izmir&gt; · mapr</title>');
+    expect(html).toContain('<meta property="og:title" content="Fire &quot;in&quot; &lt;Izmir>">');
+    expect(html).toContain('<meta property="og:description" content="Kharkiv, UA · 2 sources">');
+    expect(res.headers.has('etag')).toBe(false);
+  });
+
+  it('still opens when there is no such event', async () => {
+    ingestServer({});
+    for (const path of ['/e/9', '/e/x', '/e/1/2']) expect(await (await new Browser().fetch(path)).text()).toContain('<title>mapr</title>');
+  });
+});
+
 describe('the archive endpoints', () => {
   it('pass on checked parameters only, and share one cached answer', async () => {
     const http = ingestServer({ '/v1/search': () => Response.json({ events: [] }), '/v1/history': () => Response.json({ events: [], truncated: false }) });

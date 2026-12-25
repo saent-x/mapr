@@ -37,23 +37,23 @@ async function newSession(db: D1Database, userId: string, now: number): Promise<
   };
 }
 
-/** The signed-in user, or null. Sessions slide: one used at least daily never runs out. */
+/** The signed-in user, or null. */
 export async function currentUser(c: Ctx): Promise<User | null> {
   const token = getCookie(c, SESSION, 'host');
   if (!token) return null;
-  const now = Date.now();
-  const hash = await sha256(token);
-  const row = await c.env.DB.prepare(
-    'SELECT u.id, u.name, u.created_at, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?',
-  )
-    .bind(hash, now)
-    .first<UserRow & { expires_at: number }>();
-  if (!row) return null;
-  if (row.expires_at - now < SESSION_TTL - DAY) {
-    await c.env.DB.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?').bind(now + SESSION_TTL, hash).run();
-    putCookie(c, SESSION, token, SESSION_TTL);
-  }
-  return toUser(row);
+  const row = await c.env.DB.prepare('SELECT u.id, u.name, u.created_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?')
+    .bind(await sha256(token), Date.now())
+    .first<UserRow>();
+  return row && toUser(row);
+}
+
+/** Start the session's 60 days again, at most once a day. Every page load asks for /api/me, so a desk in use stays signed in. */
+export async function slideSession(c: Ctx): Promise<void> {
+  const token = getCookie(c, SESSION, 'host');
+  if (!token) return;
+  const until = Date.now() + SESSION_TTL;
+  const { meta } = await c.env.DB.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ? AND expires_at < ?').bind(until, await sha256(token), until - DAY).run();
+  if (meta.changes) putCookie(c, SESSION, token, SESSION_TTL);
 }
 
 export async function requireUser(c: Ctx): Promise<User> {
@@ -116,6 +116,13 @@ export function newRecoveryCode(): string {
 /** Forgive case, spacing and the look-alikes the alphabet leaves out. */
 export const readRecoveryCode = (s: string): string => s.toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
 const hashCode = (code: string) => sha256(readRecoveryCode(code));
+
+/** Give the account a new code. The one before stops working. */
+export async function replaceRecoveryCode(db: D1Database, userId: string): Promise<string> {
+  const code = newRecoveryCode();
+  await db.prepare('UPDATE users SET recovery_hash = ? WHERE id = ?').bind(await hashCode(code), userId).run();
+  return code;
+}
 
 /* ---------- routes: /api/auth ---------- */
 
@@ -224,12 +231,16 @@ export const auth = new Hono<AppEnv>()
     return c.json({ user: toUser(row), recovery_code: code });
   })
 
+  /** Sign out here, or with `?all=1` on every device. */
   .post('/logout', async (c) => {
     const token = getCookie(c, SESSION, 'host');
     clearSession(c);
     if (token) {
       const row = await c.env.DB.prepare('DELETE FROM sessions WHERE token_hash = ? RETURNING user_id').bind(await sha256(token)).first<{ user_id: string }>();
-      if (row) await hub(c.env).dropUser(row.user_id);
+      if (row) {
+        if (c.req.query('all') === '1') await c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(row.user_id).run();
+        await hub(c.env).dropUser(row.user_id);
+      }
     }
     return c.json({ ok: true });
   });

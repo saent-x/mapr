@@ -11,9 +11,10 @@
   "build": { "command": "node scripts/build-client.mjs" },
   "assets": {
     "directory": "./dist/public",
+    "binding": "ASSETS",
     // /watchlists, /e/123 and the other desk paths are all index.html.
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/live", "/healthz"]
+    "run_worker_first": ["/api/*", "/live", "/healthz", "/e/*"]
   },
 
   // Every minute: news and live updates. Every five: watches with free text, pins. Mornings: the daily brief (once; the later runs are retries).
@@ -28,7 +29,7 @@
     { "binding": "DB", "database_name": "mapr", "database_id": "070706ea-bf0d-4162-97dd-f92385539236", "migrations_dir": "migrations" }
   ],
 
-  "ai": { "binding": "AI" },
+  "ai": { "binding": "AI", "remote": true },
 
   // Per caller, per minute. The daily quotas are in src/quota.ts.
   "ratelimits": [

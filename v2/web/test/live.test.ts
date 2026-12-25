@@ -42,10 +42,10 @@ describe('LiveHub window', () => {
   });
 
   it('gives a new number only to a real change', async () => {
-    expect(await put([ev(1)])).toEqual({ changed: [1], removed: 0 });
-    expect(await put([ev(1)])).toEqual({ changed: [], removed: 0 });
+    expect(await put([ev(1)])).toEqual({ changed: 1, removed: 0 });
+    expect(await put([ev(1)])).toEqual({ changed: 0, removed: 0 });
     expect((await live.health()).seq).toBe(1);
-    expect(await put([], [1, 7])).toEqual({ changed: [], removed: 1 });
+    expect(await put([], [1, 7])).toEqual({ changed: 0, removed: 1 });
     expect((await live.health()).seq).toBe(2);
   });
 

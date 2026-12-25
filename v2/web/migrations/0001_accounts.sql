@@ -93,7 +93,8 @@ CREATE TABLE pins (
   event_id INTEGER PRIMARY KEY,
   want     INTEGER NOT NULL,
   synced   INTEGER NOT NULL DEFAULT 0,
-  tries    INTEGER NOT NULL DEFAULT 0
+  tries    INTEGER NOT NULL DEFAULT 0,
+  next_try INTEGER NOT NULL DEFAULT 0
 );
 
 -- Answers are kept 30 days: repeat questions reuse a fresh one, follow-ups and reports read them back.
@@ -135,8 +136,10 @@ CREATE TABLE asks (
   PRIMARY KEY (day, who)
 ) WITHOUT ROWID;
 
--- Workers AI neurons the Worker has used per UTC day. The ingest server meters its own.
+-- Workers AI neurons the Worker has used per UTC day and kind of work. The ingest server meters its own.
 CREATE TABLE ai_usage (
-  day     TEXT PRIMARY KEY,
-  neurons REAL NOT NULL
-);
+  day     TEXT NOT NULL,
+  payer   TEXT NOT NULL,
+  neurons REAL NOT NULL,
+  PRIMARY KEY (day, payer)
+) WITHOUT ROWID;

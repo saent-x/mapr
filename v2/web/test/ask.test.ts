@@ -1,13 +1,13 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { ASKS_PER_DAY, NEURON_CAPS } from '../src/quota';
+import { ASKS_PER_DAY, NEURON_CAPS, NEURONS_PER_DAY } from '../src/quota';
 import { utcDay } from '../src/util';
 import { live } from './fixtures';
 import { aiStream, Browser, ingestServer, readSse } from './helpers';
 
 const hits = [live(11, { title: 'Fire in Izmir' }), live(22, { title: 'Port closed' })].map((e) => ({ ...e, score: 0.7 }));
 const server = () => ingestServer({ '/v1/search': () => Response.json({ events: hits }) });
-const neurons = () => env.DB.prepare('SELECT neurons FROM ai_usage WHERE day = ?').bind(utcDay(Date.now())).first<number>('neurons');
+const neurons = () => env.DB.prepare('SELECT sum(neurons) AS neurons FROM ai_usage WHERE day = ?').bind(utcDay(Date.now())).first<number>('neurons');
 const ask = (b: Browser, json: Record<string, unknown>) => b.fetch('/api/ask', { method: 'POST', json });
 
 describe('POST /api/ask', () => {
@@ -71,7 +71,7 @@ describe('POST /api/ask', () => {
   it('pauses when the day’s neurons are gone, visitors first, and does not count the question', async () => {
     server();
     const day = utcDay(Date.now());
-    await env.DB.prepare('INSERT INTO ai_usage VALUES (?, ?)').bind(day, NEURON_CAPS.signedOut).run();
+    await env.DB.prepare('INSERT INTO ai_usage VALUES (?, ?, ?)').bind(day, 'signedOut', NEURON_CAPS.signedOut).run();
     const visitor = new Browser(() => aiStream(['Fire [11].']));
     const res = await ask(visitor, { q: 'Izmir?' });
     expect(res.status).toBe(503);
@@ -81,6 +81,10 @@ describe('POST /api/ask', () => {
     const member = new Browser(() => aiStream(['Fire [11].']));
     await member.signUp();
     expect((await readSse(await ask(member, { q: 'Izmir?' }))).at(-1)!.event).toBe('done');
+
+    // The whole share is gone: nobody gets more, whoever used it.
+    await env.DB.prepare('INSERT INTO ai_usage VALUES (?, ?, ?)').bind(day, 'watch', NEURONS_PER_DAY - NEURON_CAPS.signedOut).run();
+    expect((await ask(member, { q: 'Ankara?' })).status).toBe(503);
   });
 
   it('gives the question back when the archive or the model fails', async () => {

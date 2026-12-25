@@ -1,6 +1,5 @@
 import type { EventsPage, Ingest, PageQuery } from './ingest';
 import type { Applied, Change } from './live';
-import type { MaprEvent } from './types';
 import { WINDOW_MS } from './window';
 
 type Eventually<T> = T | Promise<T>;
@@ -17,8 +16,8 @@ export interface SyncDeps {
 export interface SyncResult {
   pages: number;
   received: number;
-  /** Events that entered the window or changed in it, as the ingest server sent them. */
-  changed: MaprEvent[];
+  /** Events that entered the window or changed in it. */
+  changed: number;
   removed: number;
   /** Pages were left for the next run. */
   more: boolean;
@@ -39,8 +38,7 @@ export async function runSync({ ingest, hub, now, pageLimit = 500, maxPages = 20
   // A cursor older than the window would replay events we would drop anyway: restart at the window edge.
   if (cursor && !(cursorTime(cursor) >= now - WINDOW_MS)) cursor = null;
 
-  const changed = new Map<number, MaprEvent>();
-  const out: SyncResult = { pages: 0, received: 0, changed: [], removed: 0, more: true };
+  const out: SyncResult = { pages: 0, received: 0, changed: 0, removed: 0, more: true };
 
   while (out.more && out.pages < maxPages) {
     const q: PageQuery = cursor ? { after: cursor } : { since: new Date(now - WINDOW_MS).toISOString() };
@@ -54,10 +52,8 @@ export async function runSync({ ingest, hub, now, pageLimit = 500, maxPages = 20
     // Unscored events wait for their verdict; one that was relevant and no longer is has to go.
     const drop = page.events.filter((e) => e.relevant !== true).map((e) => e.id);
     const r = await hub.apply({ upsert, drop, cursor, now });
-    const ids = new Set(r.changed);
-    for (const e of upsert) if (ids.has(e.id)) changed.set(e.id, e);
+    out.changed += r.changed;
     out.removed += r.removed;
   }
-  out.changed = [...changed.values()];
   return out;
 }

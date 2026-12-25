@@ -1,10 +1,10 @@
 // What belongs to a signed-in user: the account itself, watches, alerts, saved events and reports.
 import { Hono } from 'hono';
 import { findAnswer } from './ask';
-import { clearSession, currentUser, passkeys, requireUser } from './auth';
+import { clearSession, currentUser, passkeys, replaceRecoveryCode, requireUser, slideSession } from './auth';
+import { findEvent } from './events';
 import { body, categoryList, clientIp, countryList, eventId, Failure, int, optStr, str, type AppEnv, type Ctx } from './http';
-import { Ingest, IngestError } from './ingest';
-import { hub, recentEvent } from './live';
+import { hub } from './live';
 import { markPin, syncPins } from './pins';
 import { asker, readUsage } from './quota';
 import type { Alert, Cited, DeskEvent, MeResponse, Passkey, Report, ReportSummary, SavedEvent, WatchInput } from './types';
@@ -35,7 +35,7 @@ export const me = new Hono<AppEnv>()
     const user = await currentUser(c);
     const usage = await readUsage(db, await asker(c.env, user?.id ?? null, clientIp(c), now), now);
     if (!user) return c.json<MeResponse>({ user, unread_alerts: 0, usage });
-    const [keys, unread_alerts] = await Promise.all([listPasskeys(db, user.id), unread(db, user.id)]);
+    const [keys, unread_alerts] = await Promise.all([listPasskeys(db, user.id), unread(db, user.id), slideSession(c)]);
     return c.json<MeResponse>({ user, passkeys: keys, unread_alerts, usage });
   })
 
@@ -58,6 +58,8 @@ export const me = new Hono<AppEnv>()
     clearSession(c);
     return c.json({ ok: true });
   })
+
+  .post('/recovery-code', async (c) => c.json({ recovery_code: await replaceRecoveryCode(c.env.DB, (await requireUser(c)).id) }))
 
   .get('/export', async (c) => {
     const user = await requireUser(c);
@@ -181,7 +183,7 @@ export const saved = new Hono<AppEnv>()
     const db = c.env.DB;
     const again = await db.prepare('UPDATE saved SET note = ? WHERE user_id = ? AND event_id = ?').bind(note, user.id, id).run();
     if (again.meta.changes) return c.json({ ok: true });
-    const event = await findEvent(c, id);
+    const event = toDesk(await findEvent(c.env, id));
     const { meta } = await db
       .prepare('INSERT INTO saved (user_id, event_id, event, note, created_at) SELECT ?1, ?2, ?3, ?4, ?5 WHERE (SELECT count(*) FROM saved WHERE user_id = ?1) < ?6 ON CONFLICT DO NOTHING')
       .bind(user.id, id, JSON.stringify(event), note, Date.now(), MAX_SAVED)
@@ -200,18 +202,6 @@ export const saved = new Hono<AppEnv>()
     c.executionCtx.waitUntil(syncPins(c.env));
     return c.json({ ok: true });
   });
-
-/** The event to keep a copy of: from the desk's window, or from the archive. */
-async function findEvent(c: Ctx, id: number): Promise<DeskEvent> {
-  const here = await recentEvent(c.env, id);
-  if (here) return toDesk(here);
-  try {
-    return toDesk((await new Ingest(c.env.INGEST_URL, c.env.INGEST_TOKEN).event(id)).event);
-  } catch (err) {
-    if (err instanceof IngestError && err.status === 404) throw new Failure('not_found', 'No such event');
-    throw err;
-  }
-}
 
 /* ---------- /api/reports ---------- */
 
@@ -236,14 +226,18 @@ async function oneReport(c: Ctx): Promise<Report> {
   return toReport(row);
 }
 
-/** Text from feeds goes into Markdown as text, not as markup. */
-const md = (s: string) => s.replace(/[\\`*_[\]<>#|]/g, '\\$&').replace(/\s+/g, ' ');
-const link = (url: string) => (/^https?:\/\//i.test(url) ? url.replace(/[()\s<>]/g, encodeURIComponent) : '');
+/** Text from feeds and the model goes into Markdown as text, not as markup. */
+const plain = (s: string) => s.replace(/[\\`*_[\]<>#|]/g, '\\$&');
+const md = (s: string) => plain(s).replace(/\s+/g, ' ');
+const link = (url: string): string => {
+  const u = URL.parse(url);
+  return u && /^https?:$/.test(u.protocol) ? u.href.replace(/\(/g, '%28').replace(/\)/g, '%29') : '';
+};
 
 /** Citations become numbered footnotes, with every source linked. */
 export function reportMarkdown(r: Report): string {
   const n = new Map(r.events.map((e, i) => [e.id, i + 1]));
-  const text = r.text.replace(/\[(\d+)\]/g, (_, id: string) => (n.has(Number(id)) ? `[^${n.get(Number(id))}]` : ''));
+  const text = plain(r.text).replace(/\\\[(\d+)\\\]/g, (_, id: string) => (n.has(Number(id)) ? `[^${n.get(Number(id))}]` : ''));
   const notes = r.events.map((e, i) => {
     const sources = e.sources.map((s) => `[${md(s.source)}](${link(s.url)})${s.published_at ? `, ${s.published_at.slice(0, 16).replace('T', ' ')} UTC` : ''}`).join('; ');
     return `[^${i + 1}]: ${md(e.title)}. ${sources}`;

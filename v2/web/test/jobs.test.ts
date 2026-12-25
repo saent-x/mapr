@@ -7,7 +7,7 @@ import { hub } from '../src/live';
 import { syncPins } from '../src/pins';
 import { NEURON_CAPS } from '../src/quota';
 import type { Alert, Brief } from '../src/types';
-import { DAY, utcDay } from '../src/util';
+import { DAY, MINUTE, utcDay } from '../src/util';
 import { matchText } from '../src/watches';
 import { ev, live } from './fixtures';
 import { aiStream, Browser, eventsPage, ingestServer } from './helpers';
@@ -29,6 +29,17 @@ describe('watches made of filters', () => {
     await tick(env, Date.now());
     expect((await alertsOf(b)).map((a) => a.event.id).sort()).toEqual([1, 2]);
   });
+
+  it('alert on the next round when the first could not be stored', async () => {
+    const b = new Browser();
+    await b.signUp();
+    await b.call('POST', '/api/watches', { query: 'Ukraine', countries: ['UA'] });
+    ingestServer({ '/v1/events': () => eventsPage([live(1)]) });
+    const broken = { ...env, DB: { prepare: () => { throw new Error('D1 is down'); } } as unknown as D1Database };
+    await expect(tick(broken, Date.now())).rejects.toThrow('D1 is down');
+    await tick(env, Date.now());
+    expect(await alertsOf(b)).toHaveLength(1);
+  });
 });
 
 describe('watches with free words', () => {
@@ -43,12 +54,12 @@ describe('watches with free words', () => {
     await b.signUp();
     await b.call('POST', '/api/watches', { query: 'attacks on shipping', text: 'attacks on shipping' });
     const http = ingestServer({
-      '/v1/search': () => Response.json({ events: [{ ...live(1, { title: 'Tanker hit off Hodeidah' }), score: 0.7 }, { ...live(2, { title: 'Port strike in Oslo' }), score: 0.5 }] }),
+      '/v1/search': () => Response.json({ events: [{ ...live(1, { title: 'Tanker hit off Hodeidah' }), score: 0.7 }, { ...live(2, { title: 'Port strike in Oslo' }), score: 0.5 }, { ...live(3, { title: 'Bakery opens' }), score: 0.3 }] }),
     });
     return { b, asked, http };
   };
 
-  it('ask Clef about each candidate once and alert on a yes', async () => {
+  it('ask Clef once about each event near the words, and alert on a yes', async () => {
     const { b, asked, http } = await setup();
     expect(await matchText(b.env, Date.now())).toBe(1);
     expect((await alertsOf(b)).map((a) => a.event.title)).toEqual(['Tanker hit off Hodeidah']);
@@ -60,7 +71,7 @@ describe('watches with free words', () => {
   it('hold the news while the day’s neurons are gone, then catch up', async () => {
     const { b, asked } = await setup();
     const before = await env.DB.prepare('SELECT checked_to FROM watches').first('checked_to');
-    await env.DB.prepare('INSERT INTO ai_usage VALUES (?, ?)').bind(utcDay(Date.now()), NEURON_CAPS.desk).run();
+    await env.DB.prepare('INSERT INTO ai_usage VALUES (?, ?, ?)').bind(utcDay(Date.now()), 'watch', NEURON_CAPS.watch).run();
     expect(await matchText(b.env, Date.now())).toBe(0);
     expect(asked).toEqual([]);
     expect(await env.DB.prepare('SELECT checked_to FROM watches').first('checked_to')).toBe(before);
@@ -104,6 +115,8 @@ describe('housekeeping', () => {
     expect(await env.DB.prepare('SELECT synced, tries FROM pins').first()).toEqual({ synced: 0, tries: 1 });
     ingestServer({ '/v1/pins/5': () => new Response(null, { status: 204 }) });
     await syncPins(env);
+    expect(await env.DB.prepare('SELECT synced FROM pins').first('synced')).toBe(0);
+    await syncPins(env, Date.now() + 5 * MINUTE);
     expect(await env.DB.prepare('SELECT synced FROM pins').first('synced')).toBe(1);
   });
 

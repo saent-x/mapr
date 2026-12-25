@@ -2,8 +2,9 @@
 // that cites them. Streams server-sent events: `sources`, then `delta`s, then `done` or `error`.
 import type { Env } from './env';
 import { CitationFilter } from './cite';
+import { archive } from './events';
 import { body, countryList, Failure, int, limit, clientIp, optStr, str, type Ctx } from './http';
-import { Ingest, type SearchHit } from './ingest';
+import type { SearchHit } from './ingest';
 import { currentUser } from './auth';
 import { write, type Message } from './model';
 import { asker, readUsage, reserveNeurons, returnAsk, takeAsk } from './quota';
@@ -23,7 +24,7 @@ const SYSTEM = `You answer questions for analysts on MAPR, a live news-monitorin
 - End every sentence with the ids of the events it rests on, like [48213] or [48213][48377]. Use only ids from the list, and write nothing you cannot cite.
 - Name the outlet when only one reports a claim, and say so when outlets disagree.
 - Give dates as "24 December", never "today" or "yesterday".
-- If the events do not answer the question, say that in one sentence and point to the closest thing they do cover.
+- If the events do not answer the question, say in one sentence that there are no reports of it, then give the closest thing they do cover. Never mention "the events" or "the list".
 - Plain sentences in the language of the question. No headings, lists, introductions or advice.`;
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
@@ -100,7 +101,7 @@ export async function ask(c: Ctx): Promise<Response> {
   let hits: SearchHit[];
   let settle: (used: number) => Promise<void>;
   try {
-    ({ events: hits } = await new Ingest(env.INGEST_URL, env.INGEST_TOKEN).search({
+    ({ events: hits } = await archive(env).search({
       q: before ? `${before.question} ${q}` : q,
       countries,
       minSeverity,
