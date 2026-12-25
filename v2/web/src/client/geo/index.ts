@@ -16,7 +16,7 @@ export interface Country {
 
 export const list = table as unknown as Country[];
 export const countries = new Map(list.map((c) => [c.a2, c]));
-export const countryName = (a2: string | null | undefined) => (a2 ? countries.get(a2)?.name ?? a2 : '');
+export const countryName = (a2: string | null | undefined) => (a2 ? countries.get(a2.toUpperCase())?.name ?? '' : '');
 
 export interface Place {
   name: string;

@@ -1,11 +1,11 @@
 import { signal } from '@preact/signals';
 import { useState } from 'preact/hooks';
 import type { Watch } from '../../types';
-import { addWatch, allowNotifications, editWatch, isSaved, removeWatch, saved, toggleSaved, watches, watchFor, watchMatches } from '../account';
+import { addWatch, editWatch, isSaved, removeWatch, saved, toggleSaved, watches, watchFor, watchMatches } from '../account';
 import { ago, buckets, DAY, HOUR, ms, num } from '../format';
 import { parseQuery } from '../query';
 import { mapPath } from '../router';
-import { forSevs, loaded, now, toast } from '../state';
+import { forSevs, loaded, now } from '../state';
 import { Bars, EventRow } from '../ui/bits';
 import { IconButton } from '../ui/icons';
 import { MiniMap } from '../ui/MiniMap';
@@ -68,10 +68,6 @@ function WatchCard({ w }: { w: Watch }) {
   const day = events.filter((e) => ms(e.first_seen) >= now.value - DAY);
   const high = events.filter((e) => (e.severity ?? 0) >= 3).length;
   const [name, setName] = useState(w.name);
-  const notify = async () => {
-    if (!w.notify && !(await allowNotifications())) toast('Notifications are off in this browser. Alerts still show on the Alerts page.');
-    await editWatch(w.id, { notify: !w.notify });
-  };
   return (
     <li class="m-watch">
       <div class="m-panel__head">
@@ -85,7 +81,7 @@ function WatchCard({ w }: { w: Watch }) {
           onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
         />
         <span class="m-actions">
-          <IconButton quiet icon="watch" label={w.notify ? 'Alerts on' : 'Alerts off'} pressed={w.notify} onClick={() => void notify()} />
+          <IconButton quiet icon="watch" label={w.notify ? 'Alerts on' : 'Alerts off'} pressed={w.notify} onClick={() => void editWatch(w.id, { notify: !w.notify })} />
           <IconButton quiet icon="trash" label="Remove" onClick={() => void removeWatch(w.id)} />
         </span>
       </div>

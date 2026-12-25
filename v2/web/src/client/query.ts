@@ -92,8 +92,8 @@ export function parseQuery(input: string): Query {
 
   // severity: the lowest level named counts, but "highly critical" is one level, not two
   const both = pull(/\bhigh(?:\s*(?:and|or|\/|,|&|to)\s*|\s+)critical(?: only)?\b/i);
-  const crit = both ? null : pull(/\b(?:(?:most|highly|very)\s+)?(?:critical|severe)(?: only)?\b/i);
-  const high = both ?? pull(/\b(?:high(?:\s+severity|\s*\+)?|major|serious)(?: only)?(?![\p{L}])/iu);
+  const crit = both ? null : pull(/\b(?:(?:most|highly|very)\s+)?critical(?: only)?\b/i);
+  const high = both ?? pull(/\b(?:high(?:\s+severity|\s*\+)?|(?:most\s+)?severe|major|serious)(?: only)?(?![\p{L}])/iu);
   if (high || crit) {
     q.minSeverity = high ? 3 : 4;
     add('severity', q.minSeverity === 4 ? 'Critical' : 'High+', (high ?? crit)![0]);
@@ -150,8 +150,8 @@ export function without(q: Query, part: Part): string {
   if (i < 0) return q.text;
   return `${q.text.slice(0, i)} ${q.text.slice(i + part.raw.length)}`
     .replace(/\s+/g, ' ')
-    .replace(/\b(in|on|at|of|near|from|across|around|and|or|the)\s+(?=(in|on|at|of|near|from|across|around|and|or)\b|[,?]|$)/gi, '')
-    .replace(/^\s*(and|or|,)\s+|\s+(in|on|at|of|near|from|across|around|and|or|the|,)\s*$/gi, '')
+    .replace(/\b(in|on|at|of|near|from|across|around|and|or|the)\s+(?=(in|on|at|of|near|from|across|around|and|or|last|past|previous|today|yesterday|this)\b|[,?]|$)/gi, '')
+    .replace(/^\s*(and|or|in|on|at|of|near|from|across|around|,)\s+|\s+(in|on|at|of|near|from|across|around|and|or|the|,)\s*$/gi, '')
     .replace(/\s+([,?])/g, '$1')
     .trim();
 }

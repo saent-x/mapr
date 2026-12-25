@@ -96,7 +96,7 @@ export default function Sources() {
                     {s.name}
                   </a>
                 </th>
-                <td>{countryName(s.region)}</td>
+                <td>{countryName(s.region) || 'International'}</td>
                 <td class="is-num">
                   <i class="m-inbar" style={{ width: `${(s.articles_24h / top) * 64}px` }} />
                   {num(s.articles_24h)}

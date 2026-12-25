@@ -1,8 +1,9 @@
 import type { MaprEvent } from '../src/types';
 
 export const NOW = Date.parse('2026-10-24T12:00:00Z');
-export const hoursAgo = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
+export const hoursAgo = (h: number, now = NOW) => new Date(now - h * 3_600_000).toISOString();
 
+/** An event as the ingest client hands it on. */
 export function ev(id: number, over: Partial<MaprEvent> = {}): MaprEvent {
   return {
     id,
@@ -25,7 +26,12 @@ export function ev(id: number, over: Partial<MaprEvent> = {}): MaprEvent {
     article_count: 1,
     triaged_at: hoursAgo(1),
     pinned: false,
-    sources: [{ source_id: 1, source: 'Wire', region: 'eu', url: `https://example.com/${id}`, title: 't', published_at: hoursAgo(1), span: 's' }],
+    regions: ['DE'],
+    sources: [{ source_id: 1, source: 'Wire', region: 'DE', url: `https://example.com/${id}`, title: 't', published_at: hoursAgo(1), span: 's' }],
     ...over,
   };
 }
+
+/** The same, reported just now by the real clock. */
+export const live = (id: number, over: Partial<MaprEvent> = {}) =>
+  ev(id, { first_seen: hoursAgo(2, Date.now()), last_seen: hoursAgo(0.5, Date.now()), updated_at: hoursAgo(0.4, Date.now()), ...over });

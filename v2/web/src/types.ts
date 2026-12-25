@@ -198,6 +198,16 @@ export interface Alert {
   read_at: string | null;
 }
 
+/** What a push notification carries to the service worker. */
+export interface PushMessage {
+  title: string;
+  body: string;
+  /** Path to open. */
+  url: string;
+  /** A later notification with the same tag takes its place. */
+  tag: string;
+}
+
 export interface SavedEvent {
   event: DeskEvent;
   note: string;

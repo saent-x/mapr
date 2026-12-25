@@ -2,7 +2,7 @@
 // under /assets, the page points at them, and the map's data goes to /geo. Nothing loads from
 // another host.
 import { build } from 'esbuild';
-import { copyFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +14,8 @@ const out = join(root, 'dist/public');
 const require = createRequire(import.meta.url);
 
 rmSync(out, { recursive: true, force: true });
-mkdirSync(join(out, 'geo'), { recursive: true });
+cpSync(join(src, 'public'), out, { recursive: true });
+mkdirSync(join(out, 'geo'));
 
 const { metafile } = await build({
   entryPoints: [join(src, 'main.tsx')],
@@ -52,7 +53,6 @@ for (const detail of [110, 50]) {
   writeFileSync(join(out, `geo/world-${detail}m.json`), JSON.stringify(world));
 }
 copyFileSync(join(src, 'geo/places.json'), join(out, 'geo/places.json'));
-for (const f of ['_headers', 'icon.svg', 'manifest.webmanifest']) copyFileSync(join(src, f), join(out, f));
 
 for (const f of [js, css]) console.log(`${basename(f)} ${kib(statSync(join(out, f)).size)} (${kib(gzipSync(readFileSync(join(out, f))).length)} gzipped)`);
 function kib(n) {

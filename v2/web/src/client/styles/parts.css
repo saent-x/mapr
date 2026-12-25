@@ -106,6 +106,32 @@
   margin-left: var(--space-2);
 }
 
+.m-switch {
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  border: 0;
+  background: none;
+  font: var(--type-row);
+}
+.m-switch::before {
+  content: '';
+  width: 28px;
+  height: 16px;
+  border: var(--edge);
+  border-radius: var(--radius-1);
+  background: linear-gradient(var(--ink-3), var(--ink-3)) 2px 50% / 10px 10px no-repeat var(--surface);
+  transition: background-position var(--tick);
+}
+.m-switch[aria-checked='true']::before {
+  background: linear-gradient(var(--on-ink), var(--on-ink)) 14px 50% / 10px 10px no-repeat var(--ink);
+}
+.m-btn + .m-switch {
+  margin-left: var(--space-3);
+}
+
 /* ---------- chips ---------- */
 .m-seg {
   display: flex;

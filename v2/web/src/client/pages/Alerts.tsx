@@ -1,6 +1,7 @@
 import type { Alert } from '../../types';
 import { alerts, markRead, unread, watches } from '../account';
 import { fullDate, isoDay, ms, num, when } from '../format';
+import { canNotify, notifying, setNotifying } from '../notify';
 import { now } from '../state';
 import { EventRow } from '../ui/bits';
 import { Page } from './Page';
@@ -15,11 +16,18 @@ export default function Alerts() {
     <Page
       title="Alerts"
       actions={
-        unread.value > 0 && (
-          <button type="button" class="m-btn" onClick={() => void markRead('all')}>
-            Mark {num(unread.value)} read
-          </button>
-        )
+        <>
+          {unread.value > 0 && (
+            <button type="button" class="m-btn" onClick={() => void markRead('all')}>
+              Mark {num(unread.value)} read
+            </button>
+          )}
+          {canNotify && (
+            <button type="button" role="switch" class="m-switch" aria-checked={notifying.value} onClick={() => void setNotifying(!notifying.value)}>
+              Notifications
+            </button>
+          )}
+        </>
       }
     >
       {!alerts.value.length && (

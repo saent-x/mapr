@@ -31,7 +31,7 @@ export const get = <T>(path: string, signal?: AbortSignal) => call<T>('GET', pat
 export const post = <T>(path: string, body: unknown = {}) => call<T>('POST', path, body);
 export const put = <T>(path: string, body: unknown = {}) => call<T>('PUT', path, body);
 export const patch = <T>(path: string, body: unknown) => call<T>('PATCH', path, body);
-export const del = <T>(path: string) => call<T>('DELETE', path, {});
+export const del = <T>(path: string, body: unknown = {}) => call<T>('DELETE', path, body);
 
 /** Ask, and hand each stream event on as it arrives. */
 export async function ask(req: AskRequest, on: <K extends keyof AskEvents>(kind: K, data: AskEvents[K]) => void, signal: AbortSignal): Promise<void> {

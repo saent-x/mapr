@@ -1,6 +1,6 @@
 // Watches, alerts, saved events, reports and sign-in. Signed out, the first three live in this
 // browser and work the same; signing in moves them to the account.
-import { computed, effect, signal } from '@preact/signals';
+import { computed, signal } from '@preact/signals';
 import type { Alert, Cited, DeskEvent, MeResponse, Passkey, Report, ReportSummary, SavedEvent, Usage, User, Watch } from '../types';
 import * as api from './api';
 import { fullDate, ms, title as cap } from './format';
@@ -74,8 +74,6 @@ async function moveIn() {
   localAlerts.value = [];
 }
 
-type Options = { publicKey?: unknown } & Record<string, unknown>;
-const optionsOf = (o: Options) => (o.publicKey ?? o) as never;
 export const canPasskey = typeof PublicKeyCredential !== 'undefined' && 'parseCreationOptionsFromJSON' in PublicKeyCredential;
 
 /** The one-time code from sign-up or recovery, shown until dismissed. */
@@ -93,8 +91,8 @@ const cancelled = (e: unknown) => e instanceof DOMException && (e.name === 'NotA
 export async function register(name: string): Promise<string | null> {
   try {
     const adding = me.value !== null;
-    const opts = await api.post<Options>('/api/auth/register/options', { name });
-    const credential = await navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(optionsOf(opts)) });
+    const opts = await api.post<PublicKeyCredentialCreationOptionsJSON>('/api/auth/register/options', { name });
+    const credential = await navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(opts) });
     const r = await api.post<{ user: User; recovery_code?: string }>('/api/auth/register/verify', { credential: (credential as PublicKeyCredential).toJSON() });
     if (adding) await loadMe();
     else await entered(r.user, r.recovery_code);
@@ -105,8 +103,8 @@ export async function register(name: string): Promise<string | null> {
 }
 export async function signIn(): Promise<string | null> {
   try {
-    const opts = await api.post<Options>('/api/auth/login/options');
-    const credential = await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(optionsOf(opts)) });
+    const opts = await api.post<PublicKeyCredentialRequestOptionsJSON>('/api/auth/login/options');
+    const credential = await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(opts) });
     const r = await api.post<{ user: User }>('/api/auth/login/verify', { credential: (credential as PublicKeyCredential).toJSON() });
     await entered(r.user);
     return null;
@@ -131,9 +129,16 @@ function forget() {
   mySaved.value = [];
   myReports.value = [];
 }
-export async function signOut() {
+export async function newRecoveryCode() {
   try {
-    await api.post('/api/auth/logout');
+    recoveryCode.value = (await api.post<{ recovery_code: string }>('/api/me/recovery-code')).recovery_code;
+  } catch (e) {
+    oops(e, 'No new code was made');
+  }
+}
+export async function signOut(everywhere = false) {
+  try {
+    await api.post(`/api/auth/logout${everywhere ? '?all=1' : ''}`);
     forget();
     reconnect();
   } catch (e) {
@@ -205,8 +210,8 @@ export async function addWatch(text: string): Promise<void> {
     localWatches.value = [{ ...input, id: uid(), created_at: new Date().toISOString(), last_match_at: null }, ...localWatches.value];
   } else {
     try {
-      const r = await api.post<{ watch: Watch } | Watch>('/api/watches', input);
-      myWatches.value = ['watch' in r ? r.watch : r, ...myWatches.value];
+      const { watch } = await api.post<{ watch: Watch }>('/api/watches', input);
+      myWatches.value = [watch, ...myWatches.value];
     } catch (e) {
       return oops(e, 'The watch was not added');
     }
@@ -248,19 +253,12 @@ export const watchMatches = (w: Watch, events: DeskEvent[], now: number) => {
 
 /* ---------- alerts ---------- */
 
-function announce(a: Alert) {
-  if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
-    const n = new Notification(a.watch_name, { body: a.event.title, tag: `mapr-${a.event.id}` });
-    n.onclick = () => {
-      window.focus();
-      location.assign(`/e/${a.event.id}`);
-    };
-  }
-}
-export async function allowNotifications(): Promise<boolean> {
-  if (!('Notification' in window)) return false;
-  return (Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission) === 'granted';
-}
+type Told = (a: Alert) => void;
+let tell: Told = () => {};
+/** notify.ts shows alerts outside the page. */
+export const onAlert = (f: Told) => {
+  tell = f;
+};
 
 /** Signed out, this browser does the matching the server otherwise does. */
 function match(events: DeskEvent[]) {
@@ -277,14 +275,14 @@ function match(events: DeskEvent[]) {
   }
   if (!add.length) return;
   localAlerts.value = [...add, ...localAlerts.value].slice(0, 200);
-  add.slice(0, 3).forEach(announce);
+  add.slice(0, 3).forEach(tell);
 }
 onNew(match);
 onLive({
   alert: (a) => {
     if (!me.value) return;
     myAlerts.value = [a, ...myAlerts.value.filter((x) => x.id !== a.id)];
-    announce(a);
+    tell(a);
   },
   signedOut: () => {
     if (!me.value) return;
@@ -302,10 +300,6 @@ export async function markRead(ids: string[] | 'all') {
     await api.post('/api/alerts/read', ids === 'all' ? { all: true } : { ids }).catch((e: unknown) => oops(e, 'Alerts were not marked read'));
   }
 }
-effect(() => {
-  document.title = unread.value ? `(${unread.value}) mapr` : 'mapr';
-});
-
 /* ---------- saved events ---------- */
 
 export const isSaved = (id: number) => saved.value.some((s) => s.event.id === id);
@@ -330,18 +324,16 @@ export async function toggleSaved(event: DeskEvent) {
 export async function loadReport(id: string): Promise<Report | null> {
   const local = localReports.value.find((r) => r.id === id);
   if (local) return local;
-  const r = await api.get<{ report: Report } | Report>(`/api/reports/${encodeURIComponent(id)}`);
-  return 'report' in r ? r.report : r;
+  return (await api.get<{ report: Report }>(`/api/reports/${encodeURIComponent(id)}`)).report;
 }
 
 /** Keep an answer as a report. Without an answer from the server, the matching events are the report. */
 export async function makeReport(q: Query, events: DeskEvent[], answer: { id: string; text: string; events: Cited[] } | null): Promise<string | null> {
   if (me.value && answer) {
     try {
-      const r = await api.post<{ report: ReportSummary } | ReportSummary>('/api/reports', { answer_id: answer.id, title: cap(q.text) });
-      const s = 'report' in r ? r.report : r;
-      myReports.value = [s, ...myReports.value];
-      return s.id;
+      const { report } = await api.post<{ report: Report }>('/api/reports', { answer_id: answer.id, title: cap(q.text) });
+      myReports.value = [report, ...myReports.value];
+      return report.id;
     } catch (e) {
       oops(e, 'The report was not made');
       return null;

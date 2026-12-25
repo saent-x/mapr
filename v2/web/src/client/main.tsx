@@ -1,15 +1,16 @@
 import { effect } from '@preact/signals';
 import { render, type ComponentType } from 'preact';
 import './styles/index.css';
-import { loadMe } from './account';
+import { loadMe, onAlert, unread } from './account';
 import { loadBrief } from './answer';
+import { announce } from './notify';
 import Account from './pages/Account';
 import Alerts from './pages/Alerts';
 import Reports from './pages/Reports';
 import Sources from './pages/Sources';
 import Watchlists from './pages/Watchlists';
 import { route, startRouter, type Page } from './router';
-import { ask, closeEvent, listed, query, replay, select, selectedId, spot, start, theme } from './state';
+import { ask, closeEvent, listed, query, replay, select, selected, selectedId, spot, start, theme } from './state';
 import { focusAsk } from './ui/Ask';
 import { Toasts } from './ui/bits';
 import { Nav } from './ui/Nav';
@@ -33,6 +34,13 @@ function App() {
 effect(() => {
   document.documentElement.dataset.theme = theme.value;
 });
+
+effect(() => {
+  const { page } = route.value;
+  const what = page === 'map' ? selected.value?.title ?? query.value?.text : page[0]!.toUpperCase() + page.slice(1);
+  document.title = `${unread.value ? `(${unread.value}) ` : ''}${what ? `${what} · ` : ''}mapr`;
+});
+onAlert(announce);
 
 document.addEventListener('keydown', (e) => {
   if (route.value.page !== 'map' || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;

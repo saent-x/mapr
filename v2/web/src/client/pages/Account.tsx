@@ -196,9 +196,14 @@ function Profile() {
             </li>
           ))}
         </ul>
-        <button type="button" class="m-btn" onClick={() => void acc.register(user.name).then((e) => e && toast(e))}>
-          Add a passkey
-        </button>
+        <span class="m-actions">
+          <button type="button" class="m-btn" onClick={() => void acc.register(user.name).then((e) => e && toast(e))}>
+            Add a passkey
+          </button>
+          <button type="button" class="m-btn" onClick={() => void acc.newRecoveryCode().then(() => document.querySelector('.d-page')?.scrollTo(0, 0))}>
+            New recovery code
+          </button>
+        </span>
       </Row>
       <Row name="Your data">
         <span class="m-actions">
@@ -207,6 +212,9 @@ function Profile() {
           </a>
           <button type="button" class="m-btn" onClick={() => void acc.signOut()}>
             Sign out
+          </button>
+          <button type="button" class="m-btn" onClick={() => void acc.signOut(true)}>
+            Sign out everywhere
           </button>
           <Sure ask="Delete account" yes="Delete everything" onYes={acc.deleteAccount} />
         </span>
