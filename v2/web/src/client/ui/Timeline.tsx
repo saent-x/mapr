@@ -1,8 +1,8 @@
 // New events over the window, and the handle that replays them on the map.
 import { computed } from '@preact/signals';
 import { useRef } from 'preact/hooks';
-import { buckets, day, HOUR, ms, num } from '../format';
-import { now, play, replay, shown, windowHours } from '../state';
+import { buckets, day, HOUR, ms } from '../format';
+import { count, now, play, replay, shown, windowHours } from '../state';
 import { IconButton } from './icons';
 
 const STEPS: Record<number, [n: number, name: string]> = { 1: [12, '5 minutes'], 6: [24, '15 minutes'], 24: [24, 'hour'], 168: [28, '6 hours'], 720: [30, 'day'] };
@@ -61,7 +61,7 @@ export function Timeline() {
               Live
             </button>
           ) : (
-            <span class="m-readout">{num(total)}</span>
+            <span class="m-readout">{count(total)}</span>
           )}
           <IconButton quiet icon={r?.playing ? 'pause' : 'play'} label={r?.playing ? 'Pause' : 'Replay'} onClick={play} />
         </span>

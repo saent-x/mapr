@@ -184,6 +184,16 @@ export function matches(q: Query, e: DeskEvent, now: number, found?: ReadonlySet
 }
 
 /** Where the question points: its countries, or every country of its region. */
+/** Whether a question leans on the one before it: "And in Khartoum?", "How many died there?", "Why?". */
+export function followsUp(q: Query): boolean {
+  if (/^(?:and|but|so|then|also|why|how so|(?:what|how) about|which of|who else|what else|anything else)\b/i.test(q.text)) return true;
+  if (q.place || q.region || q.countries.size) return false;
+  // "is there" and "this week" point at nothing said before
+  const plain = q.text.toLowerCase().replace(/\b(?:is|are|was|were|has|have) there\b|\b(?:this|that) (?:hour|morning|afternoon|evening|day|week|weekend|month|year)\b/g, ' ');
+  return /\b(?:it|its|they|them|their|he|him|his|she|her|this|that|these|those|there)\b/.test(plain);
+}
+
+/** The countries a question is about, a region written out. */
 export function targets(q: Query): string[] {
   if (q.place) return [q.place.a2];
   const out = [...q.countries];

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'preact/hooks';
+import { reportMarkdown } from '../../markdown';
 import type { Report } from '../../types';
 import { loadReport, removeReport, reports } from '../account';
 import { ApiFailure } from '../api';
-import { download, fileName, toMarkdown } from '../export';
+import { download, fileName } from '../export';
 import { fullDate, ms, plural, safeUrl, when } from '../format';
 import { go, mapPath, route } from '../router';
 import { CitedText, copy, Severity, whereIs } from '../ui/bits';
@@ -79,7 +80,7 @@ function ReportView({ id }: { id: string }) {
     return (i < 0 ? 1e6 : i) - (j < 0 ? 1e6 : j);
   });
   const n = new Map(events.map((e, i) => [e.id, i + 1]));
-  const doc = () => toMarkdown({ ...r, events });
+  const doc = () => reportMarkdown({ ...r, events });
   return (
     <Page
       title={r.title}

@@ -16,6 +16,8 @@ import { byWeight, toCited } from './window';
 const CLOSEST = 6;
 const HEAVIEST = 6;
 const CANDIDATES = 30;
+/** Events carried over from the answer that a follow-up refers to. */
+const EARLIER = 5;
 /** A candidate this much less similar than the best one is about something else. */
 const DRIFT = 0.15;
 /** The same question within this time gets the same answer, at no cost. */
@@ -29,8 +31,16 @@ const SYSTEM = `You answer questions for analysts on MAPR, a live news-monitorin
 - End every sentence with the ids of the events it rests on, like [48213] or [48213][48377]. Use only ids from the list, and write nothing you cannot cite.
 - Name the outlet when only one reports a claim, and say so when outlets disagree.
 - Give dates as "24 December", never "today" or "yesterday".
-- If the events do not answer the question, say in one sentence that there are no reports of it, then give the closest thing they do cover. Never mention "the events" or "the list".
+- If the events do not answer the question, say in one sentence, without ids, that there are no reports of it, then give the closest thing they do cover. Never mention "the events" or "the list".
 - Plain sentences in the language of the question. No headings, lists, introductions or advice.`;
+
+/** One list from the searches for each reading of a question, best first. */
+export function combine(readings: SearchHit[][]): SearchHit[] {
+  if (readings.length === 1) return readings[0]!;
+  const best = new Map<number, SearchHit>();
+  for (const h of readings.flat()) if (h.score > (best.get(h.id)?.score ?? -1)) best.set(h.id, h);
+  return [...best.values()].sort((a, b) => b.score - a.score);
+}
 
 /** The events to answer from. `hits` come best first. */
 export function choose(hits: SearchHit[]): SearchHit[] {
@@ -41,8 +51,10 @@ export function choose(hits: SearchHit[]): SearchHit[] {
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 
+type Reading = Cited & { summary?: string | null };
+
 /** One event as the model reads it. */
-export function eventBlock(e: Cited & { summary?: string | null }): string {
+export function eventBlock(e: Reading): string {
   const place = [e.place, e.country].filter(Boolean).join(', ') || 'place unknown';
   const lines = [`[${e.id}] ${clip(e.title, 200)}`, `${e.category ?? 'other'}, severity ${e.severity ?? '?'} of 4, ${place}, ${e.source_count} outlets, latest report ${e.last_seen.slice(0, 16)}`];
   if (e.summary) lines.push(clip(e.summary, 300));
@@ -55,9 +67,9 @@ export function eventBlock(e: Cited & { summary?: string | null }): string {
   return lines.join('\n');
 }
 
-export function answerPrompt(question: string, hits: SearchHit[], now: number, before: { question: string; text: string } | null): Message[] {
-  const parts = [`Now: ${new Date(now).toISOString().slice(0, 16)} UTC`, `Events:\n\n${hits.map((h) => eventBlock({ ...toCited(h), summary: h.summary })).join('\n\n')}`];
-  if (before) parts.push(`Earlier question: ${before.question}\nEarlier answer: ${clip(before.text.replace(/\[\d+\]/g, ''), 700)}`);
+export function answerPrompt(question: string, events: Reading[], now: number, before: { question: string; text: string } | null): Message[] {
+  const parts = [`Now: ${new Date(now).toISOString().slice(0, 16)} UTC`, `Events:\n\n${events.map(eventBlock).join('\n\n')}`];
+  if (before) parts.push(`Only for what the question refers back to. Earlier question: ${before.question}\nEarlier answer: ${clip(before.text.replace(/\[\d+\]/g, ''), 700)}`);
   parts.push(`Question: ${question}`);
   return [
     { role: 'system', content: SYSTEM },
@@ -76,8 +88,8 @@ interface AnswerRow {
 export const findAnswer = (db: D1Database, id: string) => db.prepare('SELECT id, question, text, events, created_at FROM answers WHERE id = ?').bind(id).first<AnswerRow>();
 
 /** The answer's own events, in the order it cites them. */
-const citedIn = (text: string, events: Cited[]): Cited[] => {
-  const byId = new Map(events.map((e) => [e.id, e]));
+const citedIn = (text: string, events: Reading[]): Cited[] => {
+  const byId = new Map(events.map(({ summary: _, ...e }) => [e.id, e]));
   return [...new Set([...text.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))].map((id) => byId.get(id)).filter((e): e is Cited => !!e);
 };
 
@@ -109,35 +121,34 @@ export async function ask(c: Ctx): Promise<Response> {
   }
 
   const before = after ? await findAnswer(db, after) : null;
-  const usage = await takeAsk(db, who, now);
-  let hits: SearchHit[];
+  let usage = await takeAsk(db, who, now);
+  let events: Reading[];
   let settle: (used: number) => Promise<void>;
   try {
-    const found = await archive(env).search({
-      q: before ? `${before.question} ${q}` : q,
-      countries,
-      minSeverity,
-      since: now - hours * HOUR,
-      limit: CANDIDATES,
-      sources: 3,
-    });
-    hits = choose(found.events);
-    settle = hits.length ? await reserveNeurons(db, who.signedIn ? 'signedIn' : 'signedOut', ESTIMATE, now) : async () => {};
+    // A follow-up may lean on the earlier question ("and how many died?") or leave it behind, so both readings are searched.
+    const readings = before ? [q, `${before.question} ${q}`] : [q];
+    const found = await Promise.all(readings.map((text) => archive(env).search({ q: text, countries, minSeverity, since: now - hours * HOUR, limit: CANDIDATES, sources: 3 })));
+    events = choose(combine(found.map((f) => f.events))).map((h) => ({ ...toCited(h), summary: h.summary }));
+    // What the earlier answer rests on stays at hand, or the next one could contradict it.
+    const known = new Set(events.map((e) => e.id));
+    if (before) events.push(...(JSON.parse(before.events) as Cited[]).filter((e) => !known.has(e.id)).slice(0, EARLIER));
+    settle = events.length ? await reserveNeurons(db, who.signedIn ? 'signedIn' : 'signedOut', ESTIMATE, now) : async () => {};
   } catch (err) {
     await returnAsk(db, who, now);
     throw err;
   }
 
   return stream(c, async (send) => {
-    const events = hits.map(toCited);
-    await send('sources', { events });
+    await send('sources', { events: events.map(({ summary: _, ...e }) => e) });
     let text = '';
-    if (!hits.length) {
+    if (!events.length) {
       text = 'No reports from this period match.';
       await send('delta', { text });
+      await returnAsk(db, who, now);
+      usage = await readUsage(db, who, now);
     } else {
       const filter = new CitationFilter(new Set(events.map((e) => e.id)));
-      const out = write(env, answerPrompt(q, hits, now, before), 450);
+      const out = write(env, answerPrompt(q, events, now, before), 450);
       const emit = async (piece: string) => {
         if (!piece) return;
         text += piece;

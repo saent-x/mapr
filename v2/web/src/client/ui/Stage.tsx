@@ -2,7 +2,7 @@
 import { effect, signal } from '@preact/signals';
 import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { buckets, HOUR, ms, num, plural, when } from '../format';
-import { countries, countryName, loadPlaces, place } from '../geo';
+import { countries, countryName, place } from '../geo';
 import type { Pads } from '../map/labels';
 import { MapView } from '../map/view';
 import { countryBox, joinBoxes, loadWorld, type Box } from '../map/world';
@@ -134,15 +134,9 @@ export function Stage() {
     void document.fonts.ready.then(retheme);
     const ro = new ResizeObserver(() => map.resize());
     ro.observe(el);
-    const idle = 'requestIdleCallback' in window ? requestIdleCallback : (f: () => void) => setTimeout(f, 800);
-    idle(() => {
-      void loadPlaces()
-        .then((p) => {
-          map.setPlaces(p);
-          s.placesReady.value++;
-        })
-        .catch(() => {});
-    });
+    // a page that is never idle still gets its cities
+    const idle = 'requestIdleCallback' in window ? (f: () => void) => requestIdleCallback(f, { timeout: 2000 }) : (f: () => void) => setTimeout(f, 800);
+    idle(() => void s.needPlaces().then((all) => map.setPlaces(all)));
 
     // the camera follows the question and the chosen event
     let first = true;

@@ -9,9 +9,15 @@ export const ASKS_PER_DAY = { signedOut: 3, signedIn: 20 } as const;
 
 /** The Worker's share of the day. Past it, model work waits until 00:00 UTC. */
 export const NEURONS_PER_DAY = 850;
-/** What each kind of work may take of that share, so that none can use up what the others need. */
-export const NEURON_CAPS = { signedOut: 300, signedIn: 600, watch: 250, brief: 130 } as const;
-export type Payer = keyof typeof NEURON_CAPS;
+/** What each kind of work may take of that share at most, and what the others have to leave it. */
+export const SHARES = {
+  signedOut: { most: 300, kept: 0 },
+  signedIn: { most: 600, kept: 300 },
+  watch: { most: 250, kept: 120 },
+  brief: { most: 130, kept: 130 },
+} as const;
+export type Payer = keyof typeof SHARES;
+const KEPT = JSON.stringify(Object.fromEntries(Object.entries(SHARES).map(([payer, s]) => [payer, s.kept])));
 
 export interface Asker {
   /** User id, or a keyed hash of the address. */
@@ -58,11 +64,12 @@ export async function reserveNeurons(db: D1Database, payer: Payer, estimate: num
   const taken = await db
     .prepare(
       `INSERT INTO ai_usage (day, payer, neurons) SELECT ?1, ?2, ?3
-       WHERE ?3 + (SELECT coalesce(sum(neurons), 0) FROM ai_usage WHERE day = ?1) <= ?4
-         AND ?3 + (SELECT coalesce(sum(neurons), 0) FROM ai_usage WHERE day = ?1 AND payer = ?2) <= ?5
+       WHERE ?3 + coalesce((SELECT neurons FROM ai_usage WHERE day = ?1 AND payer = ?2), 0) <= min(?5, ?4 - (
+         SELECT sum(max(share.value, coalesce(used.neurons, 0))) FROM json_each(?6) AS share LEFT JOIN ai_usage AS used ON used.day = ?1 AND used.payer = share.key
+         WHERE share.key <> ?2))
        ON CONFLICT DO UPDATE SET neurons = neurons + excluded.neurons RETURNING neurons`,
     )
-    .bind(day, payer, estimate, NEURONS_PER_DAY, NEURON_CAPS[payer])
+    .bind(day, payer, estimate, NEURONS_PER_DAY, SHARES[payer].most, KEPT)
     .first<number>('neurons');
   if (taken === null) throw new Failure('ai_paused', 'Answers are paused until 00:00 UTC');
   return async (used) => {

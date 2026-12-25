@@ -9,6 +9,7 @@ import { loaded, now, recent } from '../state';
 import { Bars, EventRow } from '../ui/bits';
 import { IconButton } from '../ui/icons';
 import { MiniMap } from '../ui/MiniMap';
+import { Note } from '../ui/Note';
 import { Page } from './Page';
 
 const tab = signal<'watches' | 'saved'>('watches');
@@ -108,7 +109,10 @@ function Saved() {
     <ul class="m-list">
       {saved.value.map((s) => (
         <li key={s.event.id}>
-          <EventRow e={s.event} />
+          <div class="m-list__main">
+            <EventRow e={s.event} />
+            <Note id={s.event.id} title={s.event.title} />
+          </div>
           <IconButton quiet icon="save" label="Remove from saved" pressed={isSaved(s.event.id)} onClick={() => void toggleSaved(s.event)} />
         </li>
       ))}

@@ -30,6 +30,7 @@ Every value is a token in [`v2/web/src/client/styles/tokens.css`](v2/web/src/cli
 
 - Square by default. Chips, buttons, pins and the avatar have a 2px radius. Only the chat input, its buttons and the live dot are round.
 - Edges are 1px. `edge` is for what can be opened or pressed, `hair` divides rows. The one shadow sits under the chat input.
+- The reader's own words, a note on a saved event, stand beside a 2px rule. Nothing from the feeds does.
 - Spacing uses the `space-*` steps.
 
 ## Map

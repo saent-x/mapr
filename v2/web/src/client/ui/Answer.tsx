@@ -6,7 +6,7 @@ import { download, fileName, toCsv, toGeoJson } from '../export';
 import { num } from '../format';
 import { byCountry, without, type Part, type Query } from '../query';
 import { go } from '../router';
-import { answer, ask, filtered, numbered, pastLoading, query, ranked, searching, selectedId, shown } from '../state';
+import { answer, ask, count, filtered, numbered, pastLoading, query, ranked, searching, selectedId, shown } from '../state';
 import { CitedText, EventRow, Menu } from './bits';
 import { clearFilters } from './Feed';
 import { Icon, IconButton } from './icons';
@@ -68,9 +68,9 @@ export function AnswerPanel() {
         </div>
       )}
       <p class="m-tally" role="status">
-        <span><b>{num(hits.length)}</b> {hits.length === 1 ? 'event' : 'events'}</span>
+        <span><b>{count(hits.length)}</b> {hits.length === 1 ? 'event' : 'events'}</span>
         <span><b>{num(rows.length)}</b> {rows.length === 1 ? 'country' : 'countries'}</span>
-        <span class={high ? 'is-high' : ''}><b>{num(high)}</b> high</span>
+        <span class={high ? 'is-high' : ''}><b>{count(high)}</b> high</span>
         {busy && <i class="m-busy" aria-label="Searching" />}
       </p>
       <Written q={q} nums={nums} />
@@ -82,7 +82,7 @@ export function AnswerPanel() {
               <i style={{ width: `${(r.count / rows[0]!.count) * 100}%` }}>
                 <i style={{ width: `${(r.high / r.count) * 100}%` }} />
               </i>
-              <span>{num(r.count)}</span>
+              <span>{count(r.count)}</span>
             </button>
           ))}
         </div>

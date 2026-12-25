@@ -79,7 +79,7 @@ Open `/live?seq=N` with the `seq` of the list you hold. The hub sends what chang
 
 ### Ask
 
-`POST /api/ask` with `{ q, countries?, min_severity?, hours?, after? }`. `after` is the id of the answer this question follows. The reply is an event stream:
+`POST /api/ask` with `{ q, countries?, min_severity?, hours?, after? }`. `after` is the id of the answer this question may follow; it does no harm when the subject is new. The reply is an event stream:
 
 | Event | Data |
 | --- | --- |
@@ -88,7 +88,7 @@ Open `/live?seq=N` with the `seq` of the list you hold. The hub sends what chang
 | `done` | `{ id, event_ids, usage }` |
 | `error` | `{ error, code }` |
 
-3 questions a day signed out, 20 signed in. A question that gets no answer is not counted. The same question within 20 minutes gets the same answer and costs nothing.
+3 questions a day signed out, 20 signed in. A question that finds no reports or gets no answer is not counted. The same question within 20 minutes gets the same answer and costs nothing.
 
 ### Account
 
@@ -122,4 +122,3 @@ Sign-in uses passkeys: no password, no email, no third party. The page uses the 
 | `PUT /api/me/push`, `DELETE /api/me/push { endpoint }` | Turns notifications on with `PushSubscription.toJSON()`, or off. Signing out turns them off too. |
 | `GET /api/saved`, `PUT /api/saved/:event_id { note? }`, `DELETE /api/saved/:event_id` | Saved events outlive the 30 days, 500 at most. Leaving out `note` keeps the one there. When a saved event is merged into another, the save and its note move there. |
 | `GET /api/reports`, `POST /api/reports { answer_id, title? }`, `GET /api/reports/:id`, `DELETE /api/reports/:id` | An answer kept with its sources, 200 at most |
-| `GET /api/reports/:id/export` | The report as Markdown, with footnotes |

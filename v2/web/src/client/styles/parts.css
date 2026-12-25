@@ -229,10 +229,26 @@
   background: transparent;
   font: var(--type-head);
 }
-.m-input.is-title:hover {
+.m-input.is-note {
+  height: auto;
+  min-height: 28px;
+  max-height: 160px;
+  padding: 3px 9px;
+  flex: none;
+  border-color: transparent;
+  border-left: 2px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  resize: none;
+  field-sizing: content;
+}
+.m-input.is-note:not(:placeholder-shown) {
+  border-left-color: var(--ink);
+}
+:is(.m-input.is-title, .m-input.is-note):hover {
   border-color: var(--line);
 }
-.m-input.is-title:focus {
+:is(.m-input.is-title, .m-input.is-note):focus {
   border-color: var(--ink);
 }
 

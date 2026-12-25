@@ -64,10 +64,22 @@
 .m-list > li:last-child {
   border-bottom: var(--hair);
 }
-.m-list > li > .m-event {
+.m-list > li > .m-event,
+.m-list__main {
   min-width: 0;
   flex: 1;
+}
+.m-list > li > .m-event,
+.m-list__main > .m-event {
   padding: 10px 0;
+}
+.m-list__main {
+  display: flex;
+  flex-direction: column;
+}
+/* under the headline, past the severity square */
+.m-list__main > .m-input {
+  margin: -2px 0 12px 16px;
 }
 .m-list__from {
   width: 176px;
