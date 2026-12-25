@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from typing import Protocol
 
 from .gazetteer import Gazetteer
-from .resolve import Entity, GeoResult, landmark_mentions, mentions_for, resolve
+from .resolve import Entity, GeoResult, from_hint, landmark_mentions, mentions_for, resolve
 
 
 class NerLike(Protocol):
@@ -15,17 +15,29 @@ class NerLike(Protocol):
     def extract(self, texts: list[str], batch_size: int = ...) -> list[list[Entity]]: ...
 
 
+@dataclass(frozen=True)
+class GeoEvent:
+    texts: list[tuple[str, float]]  # (text, weight)
+    sources: list[str]  # ISO alpha-2 of the reporting outlets
+    hint: tuple[str | None, str | None] | None = None  # (place, country) in words
+
+
 class GeoService:
     def __init__(self, ner: NerLike, gaz: Gazetteer) -> None:
         self.ner = ner
         self.gaz = gaz
 
-    def geocode(self, events: list[tuple[list[tuple[str, float]], list[str]]]) -> list[dict]:
-        """events: [(texts as (text, weight), source country codes)] -> one result dict per event."""
-        flat = [t for texts, _ in events for t, _w in texts]
-        ents = self.ner.extract(flat)
+    def geocode(self, events: list[GeoEvent]) -> list[dict]:
+        """One result dict per event. NER only reads the events whose hint does not settle it."""
+        hinted = [from_hint(self.gaz, *e.hint) if e.hint else None for e in events]
+        flat = [t for e, h in zip(events, hinted, strict=True) if not h for t, _w in e.texts]
+        ents = self.ner.extract(flat) if flat else []
         out, i = [], 0
-        for texts, sources in events:
+        for e, h in zip(events, hinted, strict=True):
+            if h:
+                out.append(asdict(h))
+                continue
+            texts, sources = e.texts, e.sources
             pairs = [(e, w) for (_, w), found in zip(texts, ents[i : i + len(texts)], strict=True) for e in found]
             i += len(texts)
             ner_mentions = mentions_for(self.gaz, pairs)

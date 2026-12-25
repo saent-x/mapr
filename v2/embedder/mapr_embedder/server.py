@@ -2,7 +2,8 @@
 
 POST /embed   {"texts": [...], "input_type": "document"|"query"}  (input_type optional, default document)
           ->  {"vectors": [[...]], "model": "<id>", "dims": 1024}
-POST /geocode {"events": [{"texts": [{"text": "...", "weight": 3}], "source_countries": ["UA"]}]}
+POST /geocode {"events": [{"texts": [{"text": "...", "weight": 3}], "source_countries": ["UA"],
+                           "hint": {"place": "Kharkiv", "country": "Ukraine"}}]}  (hint optional)
           ->  {"results": [{"place", "country", "lat", "lon", "precision", "confidence"}]}
           503 until the NER model and gazetteer are loaded (the embedding side does not wait for them).
 GET  /healthz -> 200 {"status": "ok", ...} once the model is loaded, 503 before.
@@ -26,6 +27,8 @@ import numpy as np
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+
+from .geo.service import GeoEvent as GeoInput
 
 log = logging.getLogger("mapr_embedder")
 
@@ -96,8 +99,14 @@ class GeoText(BaseModel):
     weight: float = Field(default=1.0, gt=0, le=10)
 
 
+class GeoHint(BaseModel):
+    place: str | None = Field(default=None, max_length=200)
+    country: str | None = Field(default=None, max_length=100)
+
+
 class GeoEvent(BaseModel):
     texts: list[GeoText] = Field(min_length=1, max_length=32)
+    hint: GeoHint | None = None
     source_countries: list[str] = Field(default_factory=list, max_length=32)
 
 
@@ -273,9 +282,10 @@ def create_app(
         if geo is None:
             raise HTTPException(503, state["geo_error"] or "geocoder not loaded")
         events = [
-            (
+            GeoInput(
                 [(t.text.strip()[:1000], t.weight) for t in e.texts if t.text.strip()],
                 [c.upper() for c in e.source_countries if len(c) == 2 and c.isalpha()],
+                (e.hint.place, e.hint.country) if e.hint else None,
             )
             for e in req.events
         ]

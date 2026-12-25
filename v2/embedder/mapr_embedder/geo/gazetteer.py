@@ -1,12 +1,14 @@
 """In-memory GeoNames gazetteer: normalised name -> candidate places.
 
 File format (gzip TSV, written by build.py), one place per line:
-  kind  cc  admin1  lat  lon  population  capital  name  key|key|...
+  kind  cc  admin1  lat  lon  population  capital  name  key|key|...  spellings
 kind is one of country, admin1, city, region, water. cc is ISO 3166-1 alpha-2 ("" for seas).
+spellings counts the names GeoNames lists for it in all languages: a measure of how known it is.
 """
 
 from __future__ import annotations
 
+import difflib
 import gzip
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -25,6 +27,7 @@ class Place:
     population: int
     capital: bool
     name: str
+    spellings: int = 0
 
 
 @dataclass
@@ -32,6 +35,7 @@ class Gazetteer:
     places: list[Place] = field(default_factory=list)
     index: dict[str, list[int]] = field(default_factory=dict)
     countries: dict[str, Place] = field(default_factory=dict)
+    keys_in: dict[str, list[str]] = field(default_factory=dict)
 
     def add(self, p: Place, keys: Iterable[str]) -> None:
         i = len(self.places)
@@ -39,6 +43,8 @@ class Gazetteer:
         for k in dict.fromkeys(keys):
             if k:
                 self.index.setdefault(k, []).append(i)
+                if p.kind in ("city", "admin1", "region"):
+                    self.keys_in.setdefault(p.cc, []).append(k)
         if (
             p.kind == "country"
             and p.cc
@@ -48,6 +54,11 @@ class Gazetteer:
 
     def lookup(self, key: str) -> list[Place]:
         return [self.places[i] for i in self.index.get(key, ())]
+
+    def close(self, key: str, cc: str) -> list[Place]:
+        """Places in one country whose name is spelled almost like this (Hodeidah for Hodeida)."""
+        near = difflib.get_close_matches(key, self.keys_in.get(cc, ()), n=1, cutoff=0.87) if len(key) > 4 else []
+        return [p for p in self.lookup(near[0]) if p.cc == cc] if near else []
 
     def country(self, cc: str) -> Place | None:
         return self.countries.get(cc)
@@ -61,10 +72,11 @@ class Gazetteer:
         with gzip.open(path, "rt", encoding="utf-8") as f:
             for line in f:
                 parts = line.rstrip("\n").split("\t")
-                if len(parts) != 9 or parts[0] not in KINDS:
+                if len(parts) != 10 or parts[0] not in KINDS:
                     continue
-                kind, cc, admin1, lat, lon, pop, cap, name, keys = parts
-                g.add(Place(kind, cc, admin1, float(lat), float(lon), int(pop), cap == "1", name), keys.split("|"))
+                kind, cc, admin1, lat, lon, pop, cap, name, keys, spellings = parts
+                place = Place(kind, cc, admin1, float(lat), float(lon), int(pop), cap == "1", name, int(spellings))
+                g.add(place, keys.split("|"))
         return g
 
 
@@ -74,7 +86,7 @@ def write(path: str | Path, rows: Iterable[tuple[Place, Iterable[str]]]) -> int:
         for p, keys in rows:
             ks = "|".join(k for k in dict.fromkeys(keys) if k and "|" not in k and "\t" not in k)
             f.write(
-                f"{p.kind}\t{p.cc}\t{p.admin1}\t{p.lat:.5f}\t{p.lon:.5f}\t{p.population}\t{int(p.capital)}\t{p.name}\t{ks}\n"
+                f"{p.kind}\t{p.cc}\t{p.admin1}\t{p.lat:.5f}\t{p.lon:.5f}\t{p.population}\t{int(p.capital)}\t{p.name}\t{ks}\t{p.spellings}\n"
             )
             n += 1
     return n

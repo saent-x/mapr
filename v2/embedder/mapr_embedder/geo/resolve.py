@@ -62,7 +62,16 @@ def base_score(p: Place) -> float:
         return 1.2
     if p.kind in ("region", "water"):
         return 1.0
-    return 0.4 + 0.25 * math.log10(p.population + 1) + (0.5 if p.capital else 0.0)
+    fame = 0.4 * math.log10(p.spellings + 1)
+    return 0.25 * math.log10(p.population + 1) + fame + (0.5 if p.capital else 0.0)
+
+
+def lookup(gaz: Gazetteer, key: str) -> list[Place]:
+    """Candidates for a name. A country's name is never a namesake town abroad (China in Kagoshima, Lebanon
+    in Pennsylvania); a namesake state stays in play (Georgia)."""
+    found = gaz.lookup(key)
+    ccs = {p.cc for p in found if p.kind == "country"}
+    return [p for p in found if p.kind != "city" or p.cc in ccs] if ccs else found
 
 
 def mentions_for(gaz: Gazetteer, entities: list[tuple[Entity, float]]) -> list[Mention]:
@@ -80,7 +89,7 @@ def mentions_for(gaz: Gazetteer, entities: list[tuple[Entity, float]]) -> list[M
                 cands = landmark(gaz, lm)
         if not cands and e.label == "LOC":
             for k in variants(key):
-                cands = gaz.lookup(k)
+                cands = lookup(gaz, k)
                 if not cands and k in ALIAS_KEYS and (c := gaz.country(ALIAS_KEYS[k])):
                     cands = [c]
                 if cands:
@@ -88,7 +97,7 @@ def mentions_for(gaz: Gazetteer, entities: list[tuple[Entity, float]]) -> list[M
             if not cands and _cjk(key):
                 # No spaces in CJK: the entity can run on past the name (台北市長 = "Taipei mayor").
                 for n in range(len(key) - 1, 1, -1):
-                    if cands := next((c for k in variants(key[:n]) if (c := gaz.lookup(k))), []):
+                    if cands := next((c for k in variants(key[:n]) if (c := lookup(gaz, k))), []):
                         break
         if not cands and key in DEMONYMS and (c := gaz.country(DEMONYMS[key])):
             cands = [c]
@@ -118,6 +127,41 @@ def landmark(gaz: Gazetteer, key: str) -> list[Place]:
         return [max(found, key=lambda p: p.population)]
     c = gaz.country(cc)
     return [c] if c else []
+
+
+# Given as a country, these are places in one.
+TERRITORIES = {normalize(k): "PS" for k in ("Gaza", "Gaza Strip", "West Bank", "Occupied West Bank", "East Jerusalem")}
+
+
+def _country_code(gaz: Gazetteer, name: str | None) -> str | None:
+    key = normalize(name or "")
+    if key in TERRITORIES or key in ALIAS_KEYS:
+        return TERRITORIES.get(key) or ALIAS_KEYS[key]
+    return next((p.cc for k in variants(key) for p in lookup(gaz, k) if p.kind == "country"), None)
+
+
+def from_hint(gaz: Gazetteer, place: str | None, country: str | None) -> GeoResult | None:
+    """The point for a place given in words by something that has read the reports: "Carrefour", "Haiti"."""
+    cc = _country_code(gaz, country)
+    if not place and normalize(country or "") in TERRITORIES:
+        place = country
+    for part in [place, *place.split(",")] if place else []:
+        key = normalize(part)
+        in_cc = TERRITORIES.get(key, cc)
+        found = (
+            landmark(gaz, key) if key in LANDMARKS else next((c for k in variants(key) if (c := lookup(gaz, k))), [])
+        )
+        # Without a country, only names that need none.
+        cands = [p for p in found if p.kind == "water" or (p.cc == in_cc if in_cc else p.kind == "country" or not p.cc)]
+        if not cands and in_cc:  # Hong Kong in China, Greenland in Denmark; or another spelling
+            cands = [p for p in found if p.kind == "country"] or gaz.close(key, in_cc)
+        if cands:
+            p = max(cands, key=lambda p: base_score(p) + (NAME_BONUS if normalize(p.name) == key else 0))
+            # Provinces and regions often have an official or local name here; the writer knows the usual one.
+            name = p.name if p.kind in ("city", "country") else part.strip()
+            return GeoResult(name, p.cc or cc, p.lat, p.lon, p.kind, 0.9)
+    c = gaz.country(cc) if cc else None
+    return GeoResult(c.name, c.cc, c.lat, c.lon, "country", 0.9) if c else None
 
 
 def _pick(m: Mention, context: set[str], sources: set[str]) -> Place:
