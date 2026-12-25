@@ -163,6 +163,12 @@ export class LiveHub extends DurableObject<Env> {
     return r?.full ?? null;
   }
 
+  /** Changes whenever the event does, and when it leaves the desk. 0 for one the hub does not know. */
+  version(id: number): number {
+    const [r] = this.sql.exec<{ seq: number }>('SELECT seq FROM events WHERE id = ?1 UNION ALL SELECT seq FROM removed WHERE id = ?1', id);
+    return r?.seq ?? 0;
+  }
+
   /** The heaviest events of the window, in full, as JSON. */
   top(limit: number, now: number): string[] {
     return this.sql

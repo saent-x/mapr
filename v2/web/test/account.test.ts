@@ -54,6 +54,7 @@ describe('saved events', () => {
     expect((await ada.call('PUT', '/api/saved/7', {})).status).toBe(201);
     await ada.settled();
     expect((await ada.call('PUT', '/api/saved/7', { note: 'follow up' })).status).toBe(200);
+    expect((await ada.call('PUT', '/api/saved/7', {})).status).toBe(200);
     expect((await ada.call<{ saved: SavedEvent[] }>('GET', '/api/saved')).body.saved).toMatchObject([{ note: 'follow up', event: { id: 7, regions: ['DE'] } }]);
     await bob.call('PUT', '/api/saved/7', {});
     await bob.settled();
