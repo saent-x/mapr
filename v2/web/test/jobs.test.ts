@@ -3,10 +3,11 @@ import { createScheduledController } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import worker, { sweep, tick } from '../src/index';
 import { pick, writeBrief } from '../src/brief';
+import type { ChangedEvent } from '../src/ingest';
 import { hub } from '../src/live';
 import { syncPins } from '../src/pins';
 import { NEURON_CAPS } from '../src/quota';
-import type { Alert, Brief } from '../src/types';
+import type { Alert, Brief, SavedEvent } from '../src/types';
 import { DAY, MINUTE, utcDay } from '../src/util';
 import { matchText } from '../src/watches';
 import { ev, live } from './fixtures';
@@ -53,6 +54,66 @@ describe('watches made of filters', () => {
     await expect(tick(broken, Date.now())).rejects.toThrow('D1 is down');
     await tick(env, Date.now());
     expect(await alertsOf(b)).toHaveLength(1);
+  });
+});
+
+describe('events that turn out to be one story', () => {
+  const merged = (id: number, into: number) => ({ ...live(id, { relevant: false }), merged_into: into });
+  const savedBy = async (b: Browser) => (await b.call<{ saved: SavedEvent[] }>('GET', '/api/saved')).body.saved.map((s) => [s.event.id, s.event.title, s.note]);
+
+  it('take alerts, saved events, notes and pins along to the one that stays', async () => {
+    let page: ChangedEvent[] = [live(1), live(2), live(3), live(4)];
+    const pins: string[] = [];
+    ingestServer({ '/v1/events': () => eventsPage(page), '/v1/pins': (url, init) => (pins.push(`${init!.method} ${url.pathname}`), new Response(null, { status: 204 })) });
+    const [ada, bob] = [new Browser(), new Browser()];
+    for (const b of [ada, bob]) await b.signUp();
+    await ada.call('POST', '/api/watches', { query: 'Ukraine', countries: ['UA'] });
+    await tick(env, Date.now());
+    await ada.call('PUT', '/api/saved/1', { note: 'from one' });
+    await ada.call('PUT', '/api/saved/3', { note: 'from three' });
+    await bob.call('PUT', '/api/saved/1', {});
+    for (const b of [ada, bob]) await b.settled();
+
+    // 1 became part of 2, which then became part of 3.
+    page = [merged(1, 2), merged(2, 3), live(3, { title: 'One story', source_count: 9 })];
+    await tick(env, Date.now());
+    expect(await savedBy(ada)).toEqual([[3, 'One story', 'from three\nfrom one']]);
+    expect(await savedBy(bob)).toEqual([[3, 'One story', '']]);
+    expect((await alertsOf(ada)).map((a) => a.event.id).sort()).toEqual([3, 4]);
+    expect(JSON.parse((await hub(env).window(Date.now())).body).events.map((e: { id: number }) => e.id).sort()).toEqual([3, 4]);
+
+    pins.length = 0;
+    await syncPins(env);
+    expect(pins).toEqual(['PUT /v1/pins/3']);
+    for (const b of [ada, bob]) (await b.call('DELETE', '/api/saved/3'), await b.settled());
+    expect(pins).toEqual(['PUT /v1/pins/3', 'DELETE /v1/pins/3']);
+  });
+
+  it('move on the next round when the first could not be stored', async () => {
+    let page: ChangedEvent[] = [live(1), live(2)];
+    ingestServer({ '/v1/events': () => eventsPage(page), '/v1/pins': () => new Response(null, { status: 204 }) });
+    const b = new Browser();
+    await b.signUp();
+    await tick(env, Date.now());
+    await b.call('PUT', '/api/saved/1', {});
+    page = [merged(1, 2)];
+    const broken = { ...env, DB: { prepare: () => { throw new Error('D1 is down'); } } as unknown as D1Database };
+    await expect(tick(broken, Date.now())).rejects.toThrow('D1 is down');
+    page = [];
+    await tick(env, Date.now());
+    expect((await savedBy(b)).map(([id]) => id)).toEqual([2]);
+    expect((await hub(env).unmatched()).merges).toEqual([]);
+  });
+
+  it('are saved and let go under either id', async () => {
+    ingestServer({ '/v1/events/1': () => Response.json({ event: live(2), related: [] }), '/v1/pins': () => new Response(null, { status: 204 }) });
+    const b = new Browser();
+    await b.signUp();
+    expect((await b.call('PUT', '/api/saved/1', { note: 'mine' })).status).toBe(201);
+    expect((await b.call('PUT', '/api/saved/1', {})).status).toBe(201);
+    expect(await savedBy(b)).toEqual([[2, 'Event 2', 'mine']]);
+    expect((await b.call('DELETE', '/api/saved/1')).status).toBe(200);
+    expect(await savedBy(b)).toEqual([]);
   });
 });
 

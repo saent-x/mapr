@@ -30,7 +30,7 @@ flowchart LR
 | `src/ask.ts`, `src/brief.ts`, `src/watches.ts` | Everything that uses a model |
 | `src/push.ts`, `src/client/sw.js` | Notifications for closed desks |
 | `src/model.ts`, `src/quota.ts`, `src/cite.ts` | Model calls, their limits, and the citation check |
-| `src/auth.ts`, `src/account.ts`, `src/pins.ts` | Accounts and what they own |
+| `src/auth.ts`, `src/account.ts`, `src/pins.ts`, `src/copies.ts` | Accounts and what they own |
 | `src/events.ts`, `src/ingest.ts` | One event by id, and the client for the ingest server |
 | `src/types.ts`, `src/window.ts` | Shared with the page |
 | `src/client` | The page: a three.js globe and a d3 flat map on a bundled basemap. Nothing loads from a third party. |

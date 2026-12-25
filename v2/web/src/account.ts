@@ -186,12 +186,16 @@ export const saved = new Hono<AppEnv>()
     const again = await db.prepare('UPDATE saved SET note = ? WHERE user_id = ? AND event_id = ?').bind(note, user.id, id).run();
     if (again.meta.changes) return c.json({ ok: true });
     const event = toDesk(await findEvent(c.env, id));
+    // A merged event comes back as the one it became, which may be saved already: that keeps its note.
     const { meta } = await db
-      .prepare('INSERT INTO saved (user_id, event_id, event, note, created_at) SELECT ?1, ?2, ?3, ?4, ?5 WHERE (SELECT count(*) FROM saved WHERE user_id = ?1) < ?6 ON CONFLICT DO NOTHING')
-      .bind(user.id, id, JSON.stringify(event), note, Date.now(), MAX_SAVED)
+      .prepare(
+        `INSERT INTO saved (user_id, event_id, event, note, created_at) SELECT ?1, ?2, ?3, ?4, ?5 WHERE (SELECT count(*) FROM saved WHERE user_id = ?1) < ?6
+         ON CONFLICT DO UPDATE SET note = CASE excluded.note WHEN '' THEN note ELSE excluded.note END`,
+      )
+      .bind(user.id, event.id, JSON.stringify(event), note, Date.now(), MAX_SAVED)
       .run();
     if (!meta.changes) throw new Failure('quota', `An account can hold ${MAX_SAVED} saved events`);
-    await markPin(db, id).run();
+    await markPin(db, event.id).run();
     c.executionCtx.waitUntil(syncPins(c.env));
     return c.json({ ok: true }, 201);
   })
@@ -200,7 +204,12 @@ export const saved = new Hono<AppEnv>()
     const user = await requireUser(c);
     const id = eventId(c.req.param('id'));
     const db = c.env.DB;
-    await db.batch([db.prepare('DELETE FROM saved WHERE user_id = ? AND event_id = ?').bind(user.id, id), markPin(db, id)]);
+    const remove = async (eventId: number) => (await db.batch([db.prepare('DELETE FROM saved WHERE user_id = ? AND event_id = ?').bind(user.id, eventId), markPin(db, eventId)]))[0]!.meta.changes > 0;
+    if (!(await remove(id))) {
+      // The page may still know the event by the id it had before a merge.
+      const event = await findEvent(c.env, id).catch(() => null);
+      if (event && event.id !== id) await remove(event.id);
+    }
     c.executionCtx.waitUntil(syncPins(c.env));
     return c.json({ ok: true });
   });
