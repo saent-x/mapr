@@ -12,7 +12,8 @@ export const isFresh = (e: Pick<DeskEvent, 'last_seen'>, now: number): boolean =
 export const byWeight = (a: DeskEvent, b: DeskEvent): number =>
   (b.severity ?? 0) - (a.severity ?? 0) || b.source_count - a.source_count || ts(b.last_seen) - ts(a.last_seen) || b.id - a.id;
 
-export const regionsOf = (sources: EventSource[]): string[] => [...new Set(sources.map((s) => s.region?.toUpperCase()).filter((r): r is string => !!r))].sort();
+/** The countries the outlets report from. Some feeds cover the world and name none. */
+export const regionsOf = (sources: EventSource[]): string[] => [...new Set(sources.map((s) => s.region?.toUpperCase()).filter((r): r is string => !!r && /^[A-Z]{2}$/.test(r)))].sort();
 
 /** Drop the sources and the other detail-only fields. */
 export function toDesk(e: MaprEvent): DeskEvent {
