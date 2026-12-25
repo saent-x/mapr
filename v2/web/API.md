@@ -120,6 +120,6 @@ Sign-in uses passkeys: no password, no email, no third party. The page uses the 
 | `POST /api/alerts/read { ids }` or `{ all: true }` | `{ unread }` |
 | `GET /api/me/push` | `{ key }`, to pass to `pushManager.subscribe` as `applicationServerKey`. Null when notifications are not set up. |
 | `PUT /api/me/push`, `DELETE /api/me/push { endpoint }` | Turns notifications on with `PushSubscription.toJSON()`, or off. Signing out turns them off too. |
-| `GET /api/saved`, `PUT /api/saved/:event_id { note? }`, `DELETE /api/saved/:event_id` | Saved events outlive the 30 days, 500 at most. When a saved event is merged into another, the save and its note move there. |
+| `GET /api/saved`, `PUT /api/saved/:event_id { note? }`, `DELETE /api/saved/:event_id` | Saved events outlive the 30 days, 500 at most. Leaving out `note` keeps the one there. When a saved event is merged into another, the save and its note move there. |
 | `GET /api/reports`, `POST /api/reports { answer_id, title? }`, `GET /api/reports/:id`, `DELETE /api/reports/:id` | An answer kept with its sources, 200 at most |
 | `GET /api/reports/:id/export` | The report as Markdown, with footnotes |
