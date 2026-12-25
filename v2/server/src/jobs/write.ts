@@ -45,7 +45,7 @@ export function writeHandler(q: Queryable, writer: Writer): JobHandler {
       await q.query(
         `UPDATE events SET title_original = coalesce(title_original, title), title = coalesce($2, title), summary = $3, facts = $4,
            written_at = now(), written_sources = $5
-         WHERE id = $1`,
+         WHERE id = $1 AND merged_into IS NULL`,
         [id, w.headline, w.summary, facts, ev.sourceCount],
       );
       await touchEvent(q, id);

@@ -37,7 +37,7 @@ export async function loadTriageEvent(q: Queryable, eventId: number, maxAgeHours
   const e = await q.query<{ title: string; source_count: number; p_relevant: number | null }>(
     `SELECT coalesce(title_original, title) AS title, source_count, CASE WHEN relevant THEN 1 ELSE p_relevant END AS p_relevant
      FROM events
-     WHERE id = $1 AND last_seen > now() - make_interval(hours => $2)`,
+     WHERE id = $1 AND merged_into IS NULL AND last_seen > now() - make_interval(hours => $2)`,
     [eventId, maxAgeHours],
   );
   if (!e.rows[0]) return null;
@@ -65,7 +65,7 @@ export function triageHandler(q: Queryable, triager: Triager, maxAgeHours: numbe
       const before = await q.query<{ geocoded_at: Date | null; written_at: Date | null }>(
         `UPDATE events SET relevant = $2, relevance_conf = $3, category = $4, severity = $5, severity_conf = $6,
            triaged_at = now(), triaged_sources = $7
-         WHERE id = $1 RETURNING geocoded_at, written_at`,
+         WHERE id = $1 AND merged_into IS NULL RETURNING geocoded_at, written_at`,
         [id, r.relevant, r.relevanceConf, r.category, r.severity, r.severityConf, ev.sourceCount],
       );
       if (!before.rows[0]) return;

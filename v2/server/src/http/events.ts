@@ -1,5 +1,5 @@
 // The queries behind the private API. DeskEvent is an event as lists show it; the detail adds the
-// reports it rests on. Contract: docs/api.md.
+// reports it rests on. Contract: v2/web/API.md, part A.
 
 import { toVector, withTx, type Db, type Queryable } from '../db.js';
 import type { Embedder } from '../embed/client.js';
@@ -72,8 +72,11 @@ export async function changedEvents(db: Db, after: EventCursor, limit: number): 
   };
 }
 
-/** One event with its newest 100 reports, and the events most like it. */
-export async function eventDetail(db: Db, id: number): Promise<{ event: Row; related: Row[] } | null> {
+/** One event with its newest 100 reports, and the events most like it. A merged event answers as the one it became. */
+export async function eventDetail(db: Db, requested: number): Promise<{ event: Row; related: Row[] } | null> {
+  const m = await db.query('SELECT coalesce(merged_into, id) AS id FROM events WHERE id = $1', [requested]);
+  if (!m.rows[0]) return null;
+  const id = Number(m.rows[0].id);
   const [event, related] = await Promise.all([
     db.query(
       `SELECT ${DESK}, e.title_original, e.facts, e.triaged_at, e.pinned, ${sourcesOf(String(MAX_LISTED_SOURCES))}
@@ -197,8 +200,9 @@ export async function eventHistory(db: Db, f: EventFilter, limit: number): Promi
   return { events, truncated };
 }
 
+/** Pinned events outlive the retention period. */
 export async function setPinned(q: Queryable, id: number, pinned: boolean): Promise<boolean> {
-  const r = await q.query('UPDATE events SET pinned = $2 WHERE id = $1', [id, pinned]);
+  const r = await q.query('UPDATE events SET pinned = $2 WHERE id = (SELECT coalesce(merged_into, id) FROM events WHERE id = $1)', [id, pinned]);
   return (r.rowCount ?? 0) > 0;
 }
 
@@ -237,7 +241,7 @@ export async function pipelineStatus(q: Queryable): Promise<Row> {
           'events', count(*), 'triaged', count(*) FILTER (WHERE triaged_at IS NOT NULL),
           'relevant', count(*) FILTER (WHERE relevant), 'written', count(*) FILTER (WHERE written_at IS NOT NULL),
           'placed', count(*) FILTER (WHERE relevant AND lat IS NOT NULL AND geo_precision <> 'source'))
-        FROM events WHERE last_seen > now() - interval '24 hours') AS last_24h,
+        FROM events WHERE merged_into IS NULL AND last_seen > now() - interval '24 hours') AS last_24h,
        (SELECT json_object_agg(kind, n) FROM (
           SELECT kind, json_build_object('waiting', count(*) FILTER (WHERE attempts < 8), 'failed', count(*) FILTER (WHERE attempts >= 8)) AS n
           FROM jobs GROUP BY kind) k) AS queue,

@@ -83,7 +83,7 @@ function date(q: URLSearchParams, name: string): Date | null {
   return d;
 }
 
-const list = (q: URLSearchParams, name: string) => (q.get(name) ?? '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 60);
+const list = (q: URLSearchParams, name: string) => (q.get(name) ?? '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 200);
 
 const filter = (q: URLSearchParams): EventFilter => ({
   countries: list(q, 'country').map((c) => c.toUpperCase()),

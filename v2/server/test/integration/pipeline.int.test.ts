@@ -5,6 +5,7 @@ import { EventIndex } from '../../src/cluster/index.js';
 import { clusterPending, pendingBacklog } from '../../src/cluster/pipeline.js';
 import { applyMigrations, createPool, type Db } from '../../src/db.js';
 import { embedText, HttpEmbedder } from '../../src/embed/client.js';
+import { changedEvents, eventDetail, setPinned } from '../../src/http/events.js';
 import type { ParsedItem } from '../../src/feeds/parse.js';
 import { pollDue, type PollDeps } from '../../src/ingest/poller.js';
 import { storeItems } from '../../src/ingest/store.js';
@@ -101,7 +102,7 @@ describe.skipIf(!HAVE_DB)('ingest and clustering against ParadeDB', () => {
     await storeItems(db, src['Wire B']!, [item('https://b.example/world/chile-quake', QUAKE.title, `${QUAKE.lead} No casualties.`)], OPTS);
     await storeItems(db, src['Wire C']!, [item('https://c.example/chile', QUAKE_REWRITE.title, QUAKE_REWRITE.lead)], OPTS);
     await storeItems(db, src['Wire A']!, [item('https://a.example/budget', BUDGET.title, BUDGET.lead)], OPTS);
-    expect(await run()).toEqual({ created: 2, joined: 2, skipped: 0, failed: 0 });
+    expect(await run()).toEqual({ created: 2, joined: 2, merged: 0, skipped: 0, failed: 0 });
 
     const ev = await db.query(`SELECT id, title, article_count, source_count, cohesion, vec_weight FROM events ORDER BY id`);
     expect(ev.rows).toHaveLength(2);
@@ -123,7 +124,7 @@ describe.skipIf(!HAVE_DB)('ingest and clustering against ParadeDB', () => {
   it('is idempotent: a second run changes nothing', async () => {
     const snap = async () => (await db.query(`SELECT id, article_count, source_count, centroid::text AS c FROM events ORDER BY id`)).rows;
     const before = await snap();
-    expect(await run()).toEqual({ created: 0, joined: 0, skipped: 0, failed: 0 });
+    expect(await run()).toEqual({ created: 0, joined: 0, merged: 0, skipped: 0, failed: 0 });
     expect(await snap()).toEqual(before);
   });
 
@@ -132,8 +133,8 @@ describe.skipIf(!HAVE_DB)('ingest and clustering against ParadeDB', () => {
     expect(reloaded.size).toBe(index.size);
     const v = fakeVector(embedText(QUAKE_REWRITE.title, QUAKE_REWRITE.lead));
     const now = Date.now();
-    expect(reloaded.nearest(v, now)!.eventId).toBe(index.nearest(v, now)!.eventId);
-    expect(reloaded.nearest(v, now)!.similarity).toBeCloseTo(index.nearest(v, now)!.similarity, 2);
+    expect(reloaded.nearest(v, now, 'someone new')!.eventId).toBe(index.nearest(v, now, 'someone new')!.eventId);
+    expect(reloaded.nearest(v, now, 'someone new')!.similarity).toBeCloseTo(index.nearest(v, now, 'someone new')!.similarity, 2);
   });
 
   it('counts the outlets behind an aggregator, not the aggregator', async () => {
@@ -142,6 +143,48 @@ describe.skipIf(!HAVE_DB)('ingest and clustering against ParadeDB', () => {
     await storeItems(db, src['News search']!, [item('https://news.example/1', t, l, ago(1), 'Daily One'), item('https://news.example/2', t, l, ago(1), 'Daily Two'), item('https://news.example/3', t, l, ago(1), 'Daily One')], OPTS);
     expect(await run()).toMatchObject({ created: 1, joined: 2 });
     expect((await db.query(`SELECT article_count, source_count FROM events WHERE title = $1`, [t])).rows).toEqual([{ article_count: 3, source_count: 2 }]);
+  });
+
+  it('makes one event of two once their coverage shows they are the same story', async () => {
+    // Two directions 0.72 apart, and reports in between that lean to the first.
+    const vec = (y: number) => {
+      const v = new Array<number>(1024).fill(0);
+      v[0] = 1 / Math.hypot(1, y);
+      v[1] = y / Math.hypot(1, y);
+      return v;
+    };
+    const y: Record<string, number> = { 'Blast heard in harbour': 0.4, 'Warehouse on fire': -0.4 };
+    const pass = async (title: string, outlet: string) => {
+      await storeItems(db, src['News search']!, [item(`https://news.example/m/${outlet}`, title, '', ago(1), outlet)], OPTS);
+      const embedder = { embed: async (texts: string[]) => texts.map((t) => vec(y[t.replace(/\W+$/, '')] ?? 0.1)) };
+      return clusterPending({ db, embedder, index, prior: new Prior(), embedBatch: 32, log });
+    };
+    const row = async (title: string) => (await db.query('SELECT * FROM events WHERE title = $1', [title])).rows[0];
+    await pass('Blast heard in harbour', 'One');
+    await pass('Warehouse on fire', 'Two');
+    const [blast, fire] = [await row('Blast heard in harbour'), await row('Warehouse on fire')];
+    // The desk already shows the second; the first was saved, and is where an earlier merge went.
+    await db.query('UPDATE events SET relevant = true, relevance_conf = 0.9, triaged_at = now(), triaged_sources = 1 WHERE id = $1', [fire.id]);
+    await db.query('UPDATE events SET pinned = true WHERE id = $1', [blast.id]);
+    await db.query(`INSERT INTO events (title, first_seen, last_seen, merged_into) VALUES ('Earlier merge', now(), now(), $1)`, [blast.id]);
+
+    const middle = [];
+    for (const outlet of ['Three', 'Four', 'Five']) middle.push(await pass('Explosion at port warehouse', outlet));
+    expect(middle.map((s) => [s.joined, s.merged])).toEqual([[1, 0], [1, 0], [0, 1]]);
+    expect(await row('Warehouse on fire')).toMatchObject({ relevant: true, pinned: true, article_count: 5, source_count: 5, merged_into: null });
+    expect(await row('Blast heard in harbour')).toMatchObject({ relevant: false, pinned: false, merged_into: fire.id, centroid: null });
+    expect((await row('Earlier merge')).merged_into).toBe(fire.id);
+    expect((await db.query('SELECT count(*)::int AS n FROM articles WHERE event_id = $1', [fire.id])).rows[0].n).toBe(5);
+    expect((await db.query(`SELECT dedupe_key FROM jobs WHERE (payload->>'event_id')::bigint = ANY ($1)`, [[blast.id, fire.id]])).rows.map((r) => r.dedupe_key).sort()).toEqual([`triage:${fire.id}`, `write:${fire.id}`]);
+    expect((await eventDetail(db, Number(blast.id)))!.event).toMatchObject({ id: Number(fire.id) });
+    expect(await setPinned(db, Number(blast.id), false)).toBe(true);
+    expect(await row('Warehouse on fire')).toMatchObject({ pinned: false });
+    const changes = await changedEvents(db, { at: new Date(Date.now() - H).toISOString(), id: 0 }, 1000);
+    expect(changes.events.find((e) => e.id === Number(blast.id))).toMatchObject({ relevant: false });
+    expect((await EventIndex.load(db, PARAMS)).size).toBe(index.size);
+    await db.query('DELETE FROM events WHERE id = $1', [fire.id]); // the merged ones go with it
+    index.drop(Number(fire.id));
+    expect((await db.query(`SELECT count(*)::int AS n FROM events WHERE merged_into IS NOT NULL`)).rows[0].n).toBe(0);
   });
 
   it('asks for a second look once the outlets have doubled, unless the verdict was a clear no', async () => {

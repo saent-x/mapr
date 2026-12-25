@@ -45,7 +45,10 @@ ALTER TABLE events
   ADD COLUMN IF NOT EXISTS written_at timestamptz,
   -- Distinct-source count at the last run of each step: it runs again when the event has doubled.
   ADD COLUMN IF NOT EXISTS triaged_sources int,
-  ADD COLUMN IF NOT EXISTS written_sources int;
+  ADD COLUMN IF NOT EXISTS written_sources int,
+  -- Set when clustering found that two events were one story: the reports moved there.
+  ADD COLUMN IF NOT EXISTS merged_into bigint REFERENCES events(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS events_merged ON events (merged_into) WHERE merged_into IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS events_visible_centroid ON events USING hnsw (centroid halfvec_cosine_ops) WHERE relevant;
 CREATE INDEX IF NOT EXISTS events_visible_last_seen ON events (last_seen DESC) WHERE relevant;

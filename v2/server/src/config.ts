@@ -80,7 +80,7 @@ export function loadConfig(env: Env = process.env): Config {
     cfAccountId: env.CF_ACCOUNT_ID || undefined,
     cfApiToken: env.CF_API_TOKEN || readSecret(env.CF_API_TOKEN_FILE),
     embedBatch: num(env, 'EMBED_BATCH', 32, 1, 256),
-    clusterThreshold: num(env, 'CLUSTER_THRESHOLD', 0.71, 0, 1),
+    clusterThreshold: num(env, 'CLUSTER_THRESHOLD', 0.62, 0, 1),
     clusterWindowHours: num(env, 'CLUSTER_WINDOW_HOURS', 48, 1),
     clusterMaxAgeHours: num(env, 'CLUSTER_MAX_AGE_HOURS', 96, 1),
     triageMaxAgeHours: num(env, 'TRIAGE_MAX_AGE_HOURS', 48, 1),

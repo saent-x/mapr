@@ -74,10 +74,9 @@ export function fromHalfvec(b: Buffer): Float32Array {
 }
 
 /**
- * Apply additive migrations (0002 and later) that docker-entrypoint-initdb.d
- * did not run because the database already existed. 0001 is the base schema
- * and is never re-applied here. Applied files are recorded in mapr_migrations;
- * files must be idempotent because initdb may already have run them once.
+ * Apply the migrations after 0001, the base schema, which Postgres itself runs when it creates the
+ * database. Applied files are recorded in mapr_migrations. They must be idempotent: databases made
+ * before this split ran some of them without a record.
  */
 export async function applyMigrations(db: Db, dir: string, logger?: Logger): Promise<string[]> {
   let files: string[];

@@ -14,6 +14,7 @@ import type { EventIndex, EventVector } from './index.js';
 export interface ClusterStats {
   created: number;
   joined: number;
+  merged: number;
   skipped: number;
   failed: number;
 }
@@ -92,24 +93,25 @@ class EventVanished extends Error {
   }
 }
 
-/** Cite the article on the event, update counts, times and vector, and queue what the change calls for. */
-async function attach(tx: Tx, eventId: number, a: PendingArticle, vec: EventVector): Promise<void> {
-  await tx.query(
-    `INSERT INTO event_sources (event_id, source_id, outlet, url, title, published_at, span)
-     VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (event_id, url) DO NOTHING`,
-    [eventId, a.sourceId, a.outlet, a.url, a.title, a.publishedAt, spanOf(a.lead)],
-  );
-  await tx.query('UPDATE articles SET event_id = $2 WHERE id = $1', [a.id, eventId]);
+/** What an event takes in: one article, or everything of another event. */
+interface Intake {
+  articles: number;
+  first: Date;
+  last: Date;
+}
+
+/** Update an event's counts, times and vector after its reports changed, and queue what the change calls for. */
+async function update(tx: Tx, eventId: number, add: Intake, vec: EventVector): Promise<void> {
   const r = await tx.query<EventState>(
     `UPDATE events SET
-       article_count = article_count + 1,
+       article_count = article_count + $2,
        source_count = (SELECT count(DISTINCT outlet) FROM event_sources WHERE event_id = $1),
-       first_seen = LEAST(first_seen, $2),
-       last_seen = GREATEST(last_seen, $2),
-       centroid = $3::halfvec, cohesion = $4, vec_weight = $5
+       first_seen = LEAST(first_seen, $3),
+       last_seen = GREATEST(last_seen, $4),
+       centroid = $5::halfvec, cohesion = $6, vec_weight = $7
      WHERE id = $1
      RETURNING source_count, relevant, relevance_conf, p_relevant, triaged_sources, written_sources`,
-    [eventId, storyTime(a), toVector(vec.centroid), vec.cohesion, vec.weight],
+    [eventId, add.articles, add.first, add.last, toVector(vec.centroid), vec.cohesion, vec.weight],
   );
   const ev = r.rows[0];
   if (!ev) throw new EventVanished(eventId);
@@ -134,9 +136,48 @@ export interface ClusterDeps {
   signal?: AbortSignal;
 }
 
-async function clusterOne(d: ClusterDeps, a: PendingArticle, vec: number[]): Promise<'joined' | 'created' | 'skipped'> {
+/** Make one event of two that turned out to be the same story. The row that goes says where it went. */
+async function mergeTwin(d: ClusterDeps, eventId: number): Promise<boolean> {
+  const twin = d.index.twin(eventId);
+  if (!twin) return false;
+  const vec = d.index.previewMerge(eventId, twin.eventId);
+  const merged = await withTx(d.db, async (tx) => {
+    // The one people can see stays, else the bigger one.
+    const r = await tx.query<{ id: string; article_count: number; first_seen: Date; last_seen: Date; pinned: boolean }>(
+      `SELECT id, article_count, first_seen, last_seen, pinned FROM events WHERE id = ANY ($1)
+       ORDER BY relevant IS TRUE DESC, source_count DESC, id FOR UPDATE`,
+      [[eventId, twin.eventId]],
+    );
+    const [keep, gone] = r.rows;
+    if (!keep || !gone) return null; // one of them expired
+    await tx.query(
+      `UPDATE event_sources SET event_id = $1
+       WHERE event_id = $2 AND url NOT IN (SELECT url FROM event_sources WHERE event_id = $1)`,
+      [keep.id, gone.id],
+    );
+    await tx.query('UPDATE articles SET event_id = $1 WHERE event_id = $2', [keep.id, gone.id]);
+    await tx.query(`DELETE FROM jobs WHERE (payload->>'event_id')::bigint = $1 AND locked_at IS NULL`, [gone.id]);
+    // Not relevant any more: that is how the desk learns to take it down.
+    await tx.query('UPDATE events SET merged_into = $1, relevant = false, pinned = false, centroid = NULL WHERE id = $2', [keep.id, gone.id]);
+    await tx.query('UPDATE events SET merged_into = $1 WHERE merged_into = $2', [keep.id, gone.id]);
+    await touchEvent(tx, Number(gone.id));
+    if (gone.pinned) await tx.query('UPDATE events SET pinned = true WHERE id = $1', [keep.id]);
+    await update(tx, Number(keep.id), { articles: gone.article_count, first: gone.first_seen, last: gone.last_seen }, vec);
+    return { into: Number(keep.id), from: Number(gone.id) };
+  });
+  if (!merged) {
+    d.index.drop(twin.eventId);
+    return false;
+  }
+  const { into, from } = merged;
+  d.index.merge(into, from, vec);
+  d.log.debug('events merged', { into, from, similarity: Math.round(twin.similarity * 1000) / 1000 });
+  return true;
+}
+
+async function clusterOne(d: ClusterDeps, a: PendingArticle, vec: number[]): Promise<'joined' | 'created' | 'merged' | 'skipped'> {
   const at = storyTime(a);
-  const match = d.index.nearest(vec, at.getTime());
+  const match = d.index.nearest(vec, at.getTime(), a.outlet);
   const next = d.index.preview(match?.eventId ?? null, vec, at.getTime());
   const eventId = await withTx(d.db, async (tx) => {
     if (!(await lockUnclustered(tx, a.id))) return null;
@@ -148,12 +189,19 @@ async function clusterOne(d: ClusterDeps, a: PendingArticle, vec: number[]): Pro
       );
       id = Number(ins.rows[0]!.id);
     }
-    await attach(tx, id, a, next);
+    await tx.query(
+      `INSERT INTO event_sources (event_id, source_id, outlet, url, title, published_at, span)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (event_id, url) DO NOTHING`,
+      [id, a.sourceId, a.outlet, a.url, a.title, a.publishedAt, spanOf(a.lead)],
+    );
+    await tx.query('UPDATE articles SET event_id = $2 WHERE id = $1', [a.id, id]);
+    await update(tx, id, { articles: 1, first: at, last: at }, next);
     return id;
   });
   if (eventId === null) return 'skipped';
-  d.index.commit(eventId, next, at.getTime());
-  return match ? 'joined' : 'created';
+  d.index.commit(eventId, next, at.getTime(), [a.outlet]);
+  if (!match) return 'created';
+  return (await mergeTwin(d, eventId)) ? 'merged' : 'joined';
 }
 
 /** Articles still waiting for an event, and minutes the oldest has waited (0 when none). */
@@ -170,7 +218,7 @@ export async function pendingBacklog(q: Queryable): Promise<{ count: number; old
 /** Cluster every pending article. One pass at a time per index: main.ts serialises the calls. */
 export async function clusterPending(d: ClusterDeps): Promise<ClusterStats> {
   const { db, log, signal } = d;
-  const stats: ClusterStats = { created: 0, joined: 0, skipped: 0, failed: 0 };
+  const stats: ClusterStats = { created: 0, joined: 0, merged: 0, skipped: 0, failed: 0 };
   const failedIds: number[] = [];
   d.index.prune();
 
@@ -195,6 +243,6 @@ export async function clusterPending(d: ClusterDeps): Promise<ClusterStats> {
       }
     }
   }
-  if (stats.created + stats.joined + stats.failed > 0) log.info('clustered', { ...stats, active_events: d.index.size });
+  if (stats.created + stats.joined + stats.merged + stats.failed > 0) log.info('clustered', { ...stats, active_events: d.index.size });
   return stats;
 }

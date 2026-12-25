@@ -39,7 +39,7 @@ export async function refillQueue(q: Queryable, prior: Prior, triageMaxAgeHours:
     return ins.rowCount ?? 0;
   };
   return (
-    (await queue('triage', 'triage', 'triaged_at IS NULL', triageMaxAgeHours)) +
+    (await queue('triage', 'triage', 'triaged_at IS NULL AND merged_into IS NULL', triageMaxAgeHours)) +
     (await queue('geocode', 'geo', 'relevant AND geocoded_at IS NULL', WRITE_MAX_AGE_HOURS)) +
     (await queue('write', 'write', 'relevant AND written_at IS NULL', WRITE_MAX_AGE_HOURS))
   );
