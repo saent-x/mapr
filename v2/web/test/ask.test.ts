@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
+import { choose } from '../src/ask';
 import { ASKS_PER_DAY, NEURON_CAPS, NEURONS_PER_DAY } from '../src/quota';
 import { utcDay } from '../src/util';
 import { live } from './fixtures';
@@ -9,6 +10,18 @@ const hits = [live(11, { title: 'Fire in Izmir' }), live(22, { title: 'Port clos
 const server = () => ingestServer({ '/v1/search': () => Response.json({ events: hits }) });
 const neurons = () => env.DB.prepare('SELECT sum(neurons) AS neurons FROM ai_usage WHERE day = ?').bind(utcDay(Date.now())).first<number>('neurons');
 const ask = (b: Browser, json: Record<string, unknown>) => b.fetch('/api/ask', { method: 'POST', json });
+
+describe('choose', () => {
+  it('takes the closest six, then the heaviest of the rest that are still on the subject', () => {
+    const found = Array.from({ length: 20 }, (_, i) => ({ ...live(i + 1, { severity: i === 15 ? 4 : 2, source_count: i === 12 ? 50 : 1 }), score: i < 18 ? 0.6 - i * 0.005 : 0.3 }));
+    found[19]!.severity = 4;
+    const ids = choose(found).map((e) => e.id);
+    expect(ids.slice(0, 8)).toEqual([1, 2, 3, 4, 5, 6, 16, 13]);
+    expect(ids).toHaveLength(12);
+    expect(ids).not.toContain(20);
+    expect(choose([])).toEqual([]);
+  });
+});
 
 describe('POST /api/ask', () => {
   it('streams the sources, then a checked, cited answer, and meters it', async () => {
@@ -26,7 +39,7 @@ describe('POST /api/ask', () => {
     expect(events.at(-1)).toMatchObject({ event: 'done', data: { event_ids: [11], usage: { asks_used: 1, asks_limit: ASKS_PER_DAY.signedOut } } });
 
     const url = new URL(String(http.mock.calls[0]![0]));
-    expect(Object.fromEntries(url.searchParams)).toMatchObject({ q: 'What happened in Izmir?', country: 'TR', limit: '10', sources: '3' });
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ q: 'What happened in Izmir?', country: 'TR', limit: '30', sources: '3' });
     expect(prompt).toContain('[11] Fire in Izmir');
     expect(await neurons()).toBe(15);
   });

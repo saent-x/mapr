@@ -15,7 +15,7 @@ flowchart LR
 ## How it works
 
 - **News in.** Every minute the Worker asks the ingest server for changes and hands them to LiveHub, a Durable Object. The hub stores the last 24 hours, gives each change a number and sends it to every open desk. A desk that connects with its last number gets what it missed.
-- **Answers.** A question goes through the server's search. Gemma writes an answer from the ten best events and has to cite them. Citations of anything else are removed as the text streams.
+- **Answers.** A question goes through the server's search. Gemma writes an answer from up to twelve of the events it finds, the closest and then the heaviest, and has to cite them. Citations of anything else are removed as the text streams.
 - **Watches.** Places, categories and severity are matched on every sync. Watches with free words are checked every five minutes: search finds events near the words and Clef decides. An event alerts once per watch. Alerts go to open desks at once, and to browsers with notifications switched on at most every five minutes.
 - **Brief.** Written once a morning from the heaviest events, at most two from one country.
 - **Accounts.** Passkeys, with a recovery code for when they are all lost. Only hashes of session tokens and codes are stored.
