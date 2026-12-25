@@ -7,8 +7,11 @@ export interface EventsPage {
   /** Opaque cursor to pass back as `after`. */
   next: string;
   more: boolean;
-  events: MaprEvent[];
+  events: ChangedEvent[];
 }
+
+/** `merged_into`: this event became part of another and is gone from every other answer. */
+export type ChangedEvent = MaprEvent & { merged_into?: number | null };
 
 export type PageQuery = { since: string } | { after: string };
 

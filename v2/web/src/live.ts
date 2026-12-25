@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { Env } from './env';
-import type { DeskEvent, LiveMessage, MaprEvent } from './types';
+import type { DeskEvent, LiveMessage, MaprEvent, Merge } from './types';
 import { iso } from './util';
 import { isFresh, toDesk, WINDOW_MS } from './window';
 
@@ -8,6 +8,7 @@ export interface Change {
   upsert: MaprEvent[];
   /** Ids that must not be on the desk. */
   drop: number[];
+  merges?: Merge[];
   /** Where the next sync carries on. Stored with the events, so neither can get ahead of the other. */
   cursor: string;
   now: number;
@@ -62,6 +63,7 @@ export class LiveHub extends DurableObject<Env> {
       );
       CREATE INDEX IF NOT EXISTS events_seq ON events (seq);
       CREATE TABLE IF NOT EXISTS removed (id INTEGER PRIMARY KEY, seq INTEGER NOT NULL, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS merges (n INTEGER PRIMARY KEY, id INTEGER NOT NULL, into_id INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;
     `);
   }
@@ -105,6 +107,7 @@ export class LiveHub extends DurableObject<Env> {
         upsert.push(desk);
       }
       for (const id of c.drop) take(id);
+      for (const m of c.merges ?? []) this.sql.exec('INSERT INTO merges (id, into_id) VALUES (?, ?)', m.id, m.into);
 
       // Events age out without a message: every reader applies the same 24 hours.
       this.sql.exec('DELETE FROM events WHERE last_seen < ?', c.now - WINDOW_MS);
@@ -125,15 +128,17 @@ export class LiveHub extends DurableObject<Env> {
     return { changed: upsert.length, removed: remove.length };
   }
 
-  /** News the watches have not been checked against yet, as DeskEvent JSON. */
-  unmatched(): { seq: number; events: string[] } {
+  /** News the accounts have not caught up with yet: changed events, as DeskEvent JSON, and merges, oldest first. */
+  unmatched(): { seq: number; events: string[]; merges: Array<Merge & { n: number }> } {
     const events = this.sql.exec<{ desk: string }>('SELECT desk FROM events WHERE seq > ?', Number(this.meta('matched') ?? 0)).toArray();
-    return { seq: this.seq(), events: events.map((r) => r.desk) };
+    const merges = this.sql.exec<{ n: number; id: number; into: number }>('SELECT n, id, into_id AS "into" FROM merges ORDER BY n').toArray();
+    return { seq: this.seq(), events: events.map((r) => r.desk), merges };
   }
 
-  /** Called once those checks are stored, so a round that fails is done again. */
-  matched(seq: number): void {
+  /** Called once all of it is stored, so a round that fails is done again. */
+  matched(seq: number, merge = 0): void {
     this.setMeta('matched', seq);
+    this.sql.exec('DELETE FROM merges WHERE n <= ?', merge);
   }
 
   /* ---------- news out ---------- */
@@ -156,6 +161,12 @@ export class LiveHub extends DurableObject<Env> {
   event(id: number): string | null {
     const [r] = this.sql.exec<{ full: string }>('SELECT full FROM events WHERE id = ?', id);
     return r?.full ?? null;
+  }
+
+  /** Changes whenever the event does, and when it leaves the desk. 0 for one the hub does not know. */
+  version(id: number): number {
+    const [r] = this.sql.exec<{ seq: number }>('SELECT seq FROM events WHERE id = ?1 UNION ALL SELECT seq FROM removed WHERE id = ?1', id);
+    return r?.seq ?? 0;
   }
 
   /** The heaviest events of the window, in full, as JSON. */

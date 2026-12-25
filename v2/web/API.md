@@ -20,7 +20,7 @@ Every request carries `Authorization: Bearer <INGEST_TOKEN>`.
 
 | Endpoint | Returns |
 | --- | --- |
-| `GET /v1/events?since=` or `?after=`, `&limit=` | `{ count, next, more, events: MaprEvent[] }`, oldest change first. `next` is the cursor for `after`. Events of any relevance. The Worker works out `regions` itself. |
+| `GET /v1/events?since=` or `?after=`, `&limit=` | `{ count, next, more, events: MaprEvent[] }`, oldest change first. `next` is the cursor for `after`. Events of any relevance. `merged_into` names the event that one became part of. The Worker works out `regions` itself. |
 | `GET /v1/events/:id` | `{ event: MaprEvent, related: DeskEvent[] }`. The newest 100 sources and up to 6 related events. 404 once the event has expired. |
 | `GET /v1/search?q=&country=&category=&min_severity=&since=&until=&changed_since=&limit=&sources=` | `{ events }`, best first, over 30 days. `score` is the cosine similarity, 0 to 1. `sources=N` adds the newest N sources from different outlets. |
 | `GET /v1/history?since=&until=&min_severity=&limit=` | `{ events: DeskEvent[], truncated }`. The heaviest `limit` events, oldest first. |
@@ -29,6 +29,8 @@ Every request carries `Authorization: Bearer <INGEST_TOKEN>`.
 | `PUT /v1/pins/:id`, `DELETE /v1/pins/:id` | 204. A pinned event is kept past 30 days. |
 
 All but `/v1/events` return only events with `relevant = true`.
+
+Two events that turn out to be one story are merged. The one that goes is sent once more on `/v1/events`, with `relevant = false` and `merged_into`. After that its id stands for the event it became, in `/v1/events/:id` and `/v1/pins/:id` alike.
 
 ## B. Worker, public
 
@@ -53,7 +55,7 @@ Writes are accepted from the site's own pages only.
 | Endpoint | Returns |
 | --- | --- |
 | `GET /api/events` | `{ seq, written_at, events: DeskEvent[] }`, the last 24 hours. Has an ETag. |
-| `GET /api/events/:id` | `{ event: MaprEvent, related: DeskEvent[] }`, at any age still kept |
+| `GET /api/events/:id` | `{ event: MaprEvent, related: DeskEvent[] }`, at any age still kept. The `event.id` differs from `:id` when that event was merged into another. |
 | `GET /api/history?days=7&min_severity=` | `{ events: DeskEvent[], truncated }`, up to 30 days and 5,000 events |
 | `GET /api/search?q=&country=YE,SA&category=&min_severity=&hours=&limit=` | `{ events: ScoredEvent[] }`, best first, over 30 days |
 | `GET /api/sources` | `{ sources: SourceInfo[] }` |
@@ -118,6 +120,6 @@ Sign-in uses passkeys: no password, no email, no third party. The page uses the 
 | `POST /api/alerts/read { ids }` or `{ all: true }` | `{ unread }` |
 | `GET /api/me/push` | `{ key }`, to pass to `pushManager.subscribe` as `applicationServerKey`. Null when notifications are not set up. |
 | `PUT /api/me/push`, `DELETE /api/me/push { endpoint }` | Turns notifications on with `PushSubscription.toJSON()`, or off. Signing out turns them off too. |
-| `GET /api/saved`, `PUT /api/saved/:event_id { note? }`, `DELETE /api/saved/:event_id` | Saved events outlive the 30 days, 500 at most |
+| `GET /api/saved`, `PUT /api/saved/:event_id { note? }`, `DELETE /api/saved/:event_id` | Saved events outlive the 30 days, 500 at most. Leaving out `note` keeps the one there. When a saved event is merged into another, the save and its note move there. |
 | `GET /api/reports`, `POST /api/reports { answer_id, title? }`, `GET /api/reports/:id`, `DELETE /api/reports/:id` | An answer kept with its sources, 200 at most |
 | `GET /api/reports/:id/export` | The report as Markdown, with footnotes |

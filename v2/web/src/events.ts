@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 import type { Env } from './env';
 import { cached, eventId, Failure, limit, limited, type AppEnv, type Ctx } from './http';
 import { Ingest, IngestError } from './ingest';
-import { recentEvent } from './live';
+import { hub, recentEvent } from './live';
 import type { EventResponse, MaprEvent } from './types';
 
 export const archive = (env: Env) => new Ingest(env.INGEST_URL, env.INGEST_TOKEN);
@@ -19,7 +19,9 @@ export const findEvent = async (env: Env, id: number): Promise<MaprEvent> => (aw
 /** GET /api/events/:id, with every source and related events. */
 export const eventDetail = new Hono<AppEnv>().get('/:id', limited('RL_API'), async (c) => {
   const id = eventId(c.req.param('id'));
-  return cached(c, `events/${id}`, 30, async (): Promise<EventResponse> => {
+  // An open desk asks again when a live message says the event changed, and must not get the copy from before.
+  const version = await hub(c.env).version(id);
+  const res = await cached(c, `events/${id}?v=${version}`, 60, async (): Promise<EventResponse> => {
     try {
       return await archive(c.env).event(id);
     } catch (err) {
@@ -28,6 +30,8 @@ export const eventDetail = new Hono<AppEnv>().get('/:id', limited('RL_API'), asy
       return event ? { event, related: [] } : orGone(err);
     }
   });
+  res.headers.set('cache-control', 'no-cache');
+  return res;
 });
 
 const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');

@@ -54,17 +54,26 @@ export const onNew = (f: Listener) => {
 };
 
 function apply(upsert: DeskEvent[], remove: number[], flash: boolean) {
+  const t = Date.now();
   const next = new Map(live.value);
-  for (const id of remove) next.delete(id);
+  /** Taken off the desk, not just aged out of its 24 hours: the longer lists drop these too. */
+  const gone = new Set<number>();
+  for (const id of remove) {
+    const e = next.get(id);
+    if (e && isFresh(e, t)) gone.add(id);
+    next.delete(id);
+  }
   const added: DeskEvent[] = [];
   for (const e of upsert) {
     if (!next.has(e.id)) added.push(e);
     next.set(e.id, e);
   }
-  const t = Date.now();
   for (const [id, e] of next) if (!isFresh(e, t)) next.delete(id);
+  const stay = (e: DeskEvent) => !gone.has(e.id);
   batch(() => {
     live.value = next;
+    if (gone.size && past.value) past.value = { ...past.value, events: past.value.events.filter(stay) };
+    if (gone.size) found.value = { ...found.value, events: found.value.events.filter(stay) };
     if (flash && added.length) {
       arrived.value = new Set(added.map((e) => e.id));
       freshId.value = added.reduce((a, b) => (ms(b.first_seen) > ms(a.first_seen) ? b : a)).id;
@@ -75,6 +84,9 @@ function apply(upsert: DeskEvent[], remove: number[], flash: boolean) {
     }
   });
   if (added.length) for (const f of listeners) f(added);
+  // the open event left the desk: it became part of another one, or it is no longer relevant
+  const open = selectedId.peek();
+  if (open !== null && remove.includes(open)) loadDetail(open, true);
 }
 
 let seq = 0;
@@ -283,15 +295,28 @@ export const selected = computed<DeskEvent | null>(() => {
   return lookup(id) ?? (d?.id === id ? d.event : null) ?? null;
 });
 
+type Merged = (was: number, event: DeskEvent) => void;
+let merged: Merged = () => {};
+/** Called when an event turns out to be part of another one; what is saved here moves along. */
+export const onMerged = (f: Merged) => {
+  merged = f;
+};
+
 const loadDetail = (id: number, quiet: boolean) => {
   if (!quiet) detail.value = { id, event: null, related: [], state: 'loading' };
   api
     .get<EventResponse>(`/api/events/${id}`)
     .then((r) => {
       if (selectedId.value !== id) return;
+      const to = r.event.id;
       batch(() => {
         guest.value = r.event;
-        detail.value = { id, ...r, state: 'ready' };
+        detail.value = { id: to, ...r, state: 'ready' };
+        if (to === id) return;
+        merged(id, r.event);
+        // its own address from here on; behind another page only the map's selection moves
+        if (route.peek().page === 'map') go(mapPath(to, text.peek()), true);
+        else mapRoute.value = { ...mapRoute.peek(), id: to };
       });
     })
     .catch((err: unknown) => {
@@ -303,7 +328,8 @@ export const retryDetail = () => selectedId.value !== null && loadDetail(selecte
 effect(() => {
   const id = selectedId.value;
   if (id === null) detail.value = null;
-  else loadDetail(id, false);
+  // already here when the event that was open became this one
+  else if (detail.peek()?.id !== id || detail.peek()?.state !== 'ready') loadDetail(id, false);
 });
 // the open event got new reports: fetch them without blanking the panel
 let seenVersion = '';

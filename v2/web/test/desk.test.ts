@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { hub } from '../src/live';
-import type { EventResponse, EventsResponse } from '../src/types';
+import type { EventResponse, EventsResponse, MaprEvent } from '../src/types';
 import { live } from './fixtures';
 import { Browser, ingestServer } from './helpers';
 
@@ -37,6 +37,27 @@ describe('GET /api/events/:id', () => {
     ingestServer({ '/v1/events/3': () => new Response(null, { status: 502 }) });
     expect((await b.call<EventResponse>('GET', '/api/events/3')).body).toMatchObject({ event: { id: 3, sources: [{}] }, related: [] });
     expect(await b.call('GET', '/api/events/4')).toMatchObject({ status: 404, body: { code: 'not_found' } });
+  });
+
+  it('is kept between readers until the event changes or leaves the desk', async () => {
+    let asked = 0;
+    let now = live(5, { title: 'first' });
+    ingestServer({ '/v1/events/5': () => (asked++, Response.json({ event: now, related: [] })) });
+    const b = new Browser();
+    const read = async () => {
+      const { event } = (await b.call<EventResponse>('GET', '/api/events/5')).body;
+      await b.settled();
+      return [event.id, event.title];
+    };
+    const change = (upsert: MaprEvent[], drop: number[]) => hub(env).apply({ upsert, drop, cursor: 'c~1', now: Date.now() });
+    await change([now], []);
+    expect([await read(), await read(), asked]).toEqual([[5, 'first'], [5, 'first'], 1]);
+    now = live(5, { title: 'second' });
+    await change([now], []);
+    expect([await read(), asked]).toEqual([[5, 'second'], 2]);
+    now = live(6, { title: 'merged' });
+    await change([], [5]);
+    expect([await read(), await read(), asked]).toEqual([[6, 'merged'], [6, 'merged'], 3]);
   });
 });
 

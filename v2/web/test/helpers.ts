@@ -3,7 +3,7 @@ import { env } from 'cloudflare:workers';
 import { vi } from 'vitest';
 import type { Env } from '../src/env';
 import worker from '../src/index';
-import type { MaprEvent } from '../src/types';
+import type { ChangedEvent } from '../src/ingest';
 import { Authenticator } from './authenticator';
 
 export const ORIGIN = 'https://desk.test';
@@ -95,7 +95,7 @@ export function ingestServer(routes: Record<string, Handler>) {
 }
 
 /** What /v1/events sends: no `regions`. */
-export const eventsPage = (events: MaprEvent[], next = `${new Date().toISOString()}~1`) =>
+export const eventsPage = (events: ChangedEvent[], next = `${new Date().toISOString()}~1`) =>
   Response.json({ count: events.length, next, more: false, events: events.map(({ regions: _, ...e }) => e) });
 
 /** A Workers AI text stream in the shape the binding returns. */

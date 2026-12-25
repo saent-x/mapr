@@ -5,7 +5,7 @@ import type { Alert, Cited, DeskEvent, MeResponse, Passkey, Report, ReportSummar
 import * as api from './api';
 import { fullDate, ms, plural, title as cap } from './format';
 import { byCountry, matches, parseQuery, targets, type Query } from './query';
-import { citedFrom, onLive, onNew, reconnect, toast } from './state';
+import { citedFrom, onLive, onMerged, onNew, reconnect, toast } from './state';
 import { kept } from './store';
 
 export const me = signal<User | null>(null);
@@ -304,6 +304,19 @@ export async function markRead(ids: string[] | 'all') {
 /* ---------- saved events ---------- */
 
 export const isSaved = (id: number) => saved.value.some((s) => s.event.id === id);
+/** An event became part of another: its save goes there, with its note. The server does the same for an account. */
+onMerged((was, event) => {
+  const edit = (all: SavedEvent[]): SavedEvent[] => {
+    const old = all.find((s) => s.event.id === was);
+    if (!old) return all;
+    const both = all.find((s) => s.event.id === event.id);
+    if (!both) return all.map((s) => (s === old ? { ...s, event } : s));
+    const note = [both.note, old.note].filter(Boolean).join('\n');
+    return all.filter((s) => s !== old).map((s) => (s === both ? { ...s, note } : s));
+  };
+  localSaved.value = edit(localSaved.value);
+  mySaved.value = edit(mySaved.value);
+});
 export async function toggleSaved(event: DeskEvent) {
   const had = isSaved(event.id);
   const edit = (all: SavedEvent[]): SavedEvent[] => (had ? all.filter((s) => s.event.id !== event.id) : [{ event, note: '', created_at: new Date().toISOString() }, ...all]);

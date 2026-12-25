@@ -51,7 +51,8 @@ export async function runSync({ ingest, hub, now, pageLimit = 500, maxPages = 20
     const upsert = page.events.filter((e) => e.relevant === true);
     // Unscored events wait for their verdict; one that was relevant and no longer is has to go.
     const drop = page.events.filter((e) => e.relevant !== true).map((e) => e.id);
-    const r = await hub.apply({ upsert, drop, cursor, now });
+    const merges = page.events.flatMap((e) => (e.merged_into ? [{ id: e.id, into: e.merged_into }] : []));
+    const r = await hub.apply({ upsert, drop, merges, cursor, now });
     out.changed += r.changed;
     out.removed += r.removed;
   }
