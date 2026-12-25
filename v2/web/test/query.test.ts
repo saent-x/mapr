@@ -25,6 +25,7 @@ const ev = (over: Partial<MaprEvent>): MaprEvent => ({
   triaged_at: null,
   pinned: false,
   sources: [],
+  regions: [],
   ...over,
 });
 

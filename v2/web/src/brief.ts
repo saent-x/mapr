@@ -38,7 +38,7 @@ export function pick(events: MaprEvent[]): MaprEvent[] {
 export async function writeBrief(env: Env, now: number): Promise<boolean> {
   const day = utcDay(now);
   if (await env.DB.prepare('SELECT 1 FROM briefs WHERE day = ?').bind(day).first()) return false;
-  const events = pick(await hub(env).top(80, now));
+  const events = pick((await hub(env).top(80, now)).map((e) => JSON.parse(e) as MaprEvent));
   if (events.length < 5) return false;
 
   const settle = await reserveNeurons(env.DB, 'desk', ESTIMATE, now);

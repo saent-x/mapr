@@ -138,14 +138,14 @@ export class LiveHub extends DurableObject<Env> {
     return { version: `${seq}.${this.cached.at}`, body: this.cached.body };
   }
 
-  /** One event in full while it is in the window, else null. */
-  event(id: number): MaprEvent | null {
+  /** One event in full while it is in the window, else null. As JSON: RPC types cannot carry `facts`. */
+  event(id: number): string | null {
     const [r] = this.sql.exec<{ full: string }>('SELECT full FROM events WHERE id = ?', id);
-    return r ? (JSON.parse(r.full) as MaprEvent) : null;
+    return r?.full ?? null;
   }
 
-  /** The heaviest events of the window, in full. */
-  top(limit: number, now: number): MaprEvent[] {
+  /** The heaviest events of the window, in full, as JSON. */
+  top(limit: number, now: number): string[] {
     return this.sql
       .exec<{ full: string }>(
         `SELECT full FROM events WHERE last_seen >= ?
@@ -154,7 +154,7 @@ export class LiveHub extends DurableObject<Env> {
         limit,
       )
       .toArray()
-      .map((r) => JSON.parse(r.full) as MaprEvent);
+      .map((r) => r.full);
   }
 
   health(): HubHealth {
@@ -225,6 +225,12 @@ export class LiveHub extends DurableObject<Env> {
   /** Clients only listen. */
   override webSocketMessage(): void {}
 
+  /** Hibernating sockets do not answer a close by themselves; without this the page sees 1006. */
+  override webSocketClose(ws: WebSocket, code: number, reason: string): void {
+    if (code >= 1000 && code < 5000 && ![1004, 1005, 1006, 1015].includes(code)) ws.close(code, reason);
+    else ws.close();
+  }
+
   /* ---------- meta ---------- */
 
   private seq(): number {
@@ -252,3 +258,9 @@ function eventMessages(from: number, seq: number, upsert: DeskEvent[], remove: n
 }
 
 export const hub = (env: Env) => env.LIVE.getByName('global');
+
+/** The desk's own copy of a recent event. */
+export async function recentEvent(env: Env, id: number): Promise<MaprEvent | null> {
+  const text = await hub(env).event(id);
+  return text === null ? null : (JSON.parse(text) as MaprEvent);
+}

@@ -1,14 +1,34 @@
-import { exports } from 'cloudflare:workers';
+import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
+import { env } from 'cloudflare:workers';
 import { vi } from 'vitest';
+import worker from '../src/index';
 import type { MaprEvent } from '../src/types';
 import { Authenticator } from './authenticator';
 
 export const ORIGIN = 'https://desk.test';
 
+const background: ExecutionContext[] = [];
+
+/** Wait for everything the requests left running, such as cache writes. */
+export const settleAll = async () => {
+  await Promise.all(background.splice(0).map((ctx) => waitOnExecutionContext(ctx)));
+};
+
 /** A browser: keeps cookies and sends Origin on writes. */
 export class Browser {
   private readonly jar = new Map<string, string>();
   readonly authenticator = new Authenticator(ORIGIN);
+  private ctx = createExecutionContext();
+
+  /** `ai` stands in for the model binding. */
+  constructor(private readonly ai: (model: string, input: any) => unknown = () => Promise.reject(new Error('no model in this test'))) {}
+
+  /** Wait for background work, such as caching and pins. */
+  settled = () => waitOnExecutionContext(this.ctx);
+
+  get env() {
+    return { ...env, AI: { run: async (model: string, input: any) => this.ai(model, input) } as unknown as Ai };
+  }
 
   async fetch(path: string, init: RequestInit & { json?: unknown } = {}): Promise<Response> {
     const { json, ...rest } = init;
@@ -16,7 +36,11 @@ export class Browser {
     if (json !== undefined) headers.set('content-type', 'application/json');
     if (init.method && !headers.has('origin')) headers.set('origin', ORIGIN);
     if (this.jar.size) headers.set('cookie', [...this.jar].map(([k, v]) => `${k}=${v}`).join('; '));
-    const res = await exports.default.fetch(ORIGIN + path, { ...rest, headers, body: json === undefined ? init.body : JSON.stringify(json) });
+    this.ctx = createExecutionContext();
+    const req = new Request(ORIGIN + path, { ...rest, headers, body: json === undefined ? init.body : JSON.stringify(json) });
+    const res = await worker.fetch(req as never, this.env, this.ctx);
+    // A stream runs until it is read, so waiting for one nobody reads would hang.
+    if (!res.headers.get('content-type')?.startsWith('text/event-stream')) background.push(this.ctx);
     for (const line of res.headers.getSetCookie()) {
       const [, k, v] = /^([^=]+)=([^;]*)/.exec(line)!;
       if (/max-age=0/i.test(line)) this.jar.delete(k!);

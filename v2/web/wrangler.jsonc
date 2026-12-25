@@ -2,7 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "mapr",
   "main": "src/index.ts",
-  "compatibility_date": "2026-12-01",
+  "compatibility_date": "2026-10-01",
   // One public address: sessions and passkeys belong to it.
   "workers_dev": false,
   "preview_urls": false,

@@ -4,7 +4,7 @@ import { findAnswer } from './ask';
 import { clearSession, currentUser, passkeys, requireUser } from './auth';
 import { body, categoryList, clientIp, countryList, eventId, Failure, int, optStr, str, type AppEnv, type Ctx } from './http';
 import { Ingest, IngestError } from './ingest';
-import { hub } from './live';
+import { hub, recentEvent } from './live';
 import { markPin, syncPins } from './pins';
 import { asker, readUsage } from './quota';
 import type { Alert, Cited, DeskEvent, MeResponse, Passkey, Report, ReportSummary, SavedEvent, WatchInput } from './types';
@@ -203,7 +203,7 @@ export const saved = new Hono<AppEnv>()
 
 /** The event to keep a copy of: from the desk's window, or from the archive. */
 async function findEvent(c: Ctx, id: number): Promise<DeskEvent> {
-  const here = await hub(c.env).event(id);
+  const here = await recentEvent(c.env, id);
   if (here) return toDesk(here);
   try {
     return toDesk((await new Ingest(c.env.INGEST_URL, c.env.INGEST_TOKEN).event(id)).event);

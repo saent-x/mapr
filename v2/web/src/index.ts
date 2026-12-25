@@ -6,7 +6,7 @@ import { latestBrief, writeBrief } from './brief';
 import type { Env } from './env';
 import { cached, categoryList, countryList, eventId, Failure, failure, int, limited, limit, optStr, sameOrigin, type AppEnv } from './http';
 import { Ingest, IngestError } from './ingest';
-import { hub, USER_HEADER } from './live';
+import { hub, recentEvent, USER_HEADER } from './live';
 import { ModelError } from './model';
 import { syncPins } from './pins';
 import { runSync } from './sync';
@@ -82,7 +82,7 @@ app.get('/api/events/:id', limited('RL_API'), async (c) => {
       return await ingest(c.env).event(id);
     } catch (err) {
       // The desk's own copy of recent events opens without the archive.
-      const event = await hub(c.env).event(id);
+      const event = await recentEvent(c.env, id);
       if (event) return { event, related: [] };
       if (err instanceof IngestError && err.status === 404) throw new Failure('not_found', 'This event has expired or never existed');
       throw err;
