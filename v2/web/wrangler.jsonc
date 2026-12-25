@@ -3,6 +3,8 @@
   "name": "mapr",
   "main": "src/index.ts",
   "compatibility_date": "2026-10-01",
+  "minify": true,
+  "upload_source_maps": true,
   // One public address: sessions and passkeys belong to it.
   "workers_dev": false,
   "preview_urls": false,
@@ -26,7 +28,7 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LiveHub"] }],
 
   "d1_databases": [
-    { "binding": "DB", "database_name": "mapr", "database_id": "070706ea-bf0d-4162-97dd-f92385539236", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "mapr", "database_id": "87816855-2684-4c43-9804-704b94721e42", "migrations_dir": "migrations" }
   ],
 
   "ai": { "binding": "AI", "remote": true },

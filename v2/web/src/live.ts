@@ -270,7 +270,8 @@ function eventMessages(from: number, seq: number, upsert: DeskEvent[], remove: n
   return out;
 }
 
-export const hub = (env: Env) => env.LIVE.getByName('global');
+/** One hub for everyone, near the ingest server and the database in western Europe. The hint counts only when it is first made. */
+export const hub = (env: Env) => env.LIVE.getByName('desk', { locationHint: 'weur' });
 
 /** The desk's own copy of a recent event. */
 export async function recentEvent(env: Env, id: number): Promise<MaprEvent | null> {
