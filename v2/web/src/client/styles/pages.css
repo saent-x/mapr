@@ -1,0 +1,343 @@
+.d-page {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+.d-page__in {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: var(--space-8) var(--space-6) var(--space-12);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+.d-page__in.is-narrow {
+  max-width: 720px;
+}
+.d-page__head {
+  min-height: 34px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-6);
+}
+.d-page__head h1 {
+  min-width: 0;
+  flex: 1 1 320px;
+  font: var(--type-page);
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.m-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--space-4);
+}
+.m-watch {
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  border: var(--edge);
+}
+.m-watch__map {
+  display: block;
+}
+.m-watch__map:hover {
+  background: var(--surface-sunk);
+}
+.m-list > li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  border-top: var(--hair);
+}
+.m-list > li:last-child {
+  border-bottom: var(--hair);
+}
+.m-list > li > .m-event {
+  min-width: 0;
+  flex: 1;
+  padding: 10px 0;
+}
+.m-list__from {
+  width: 176px;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  color: var(--ink-2);
+  font: var(--type-small);
+}
+.m-list > .is-unread::before {
+  content: '';
+  position: absolute;
+  top: 16px;
+  left: -16px;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--signal);
+}
+.m-listlink {
+  min-width: 0;
+  padding: 14px 0;
+  display: flex;
+  flex: 1;
+  justify-content: space-between;
+  gap: var(--space-4);
+  text-decoration: none;
+}
+.m-listlink strong {
+  font: 500 15px/20px var(--sans);
+}
+.m-listlink:hover strong {
+  text-decoration: underline 1px;
+  text-underline-offset: 3px;
+}
+.m-listlink time {
+  color: var(--ink-2);
+  line-height: 20px;
+  white-space: nowrap;
+}
+.d-page .m-prose {
+  font: 400 16px/26px var(--sans);
+}
+.m-evidence > li {
+  padding: var(--space-3) 0;
+  display: grid;
+  grid-template-columns: 32px 1fr;
+  border-top: var(--hair);
+}
+.m-evidence > li > b {
+  color: var(--signal);
+  font: 500 12px/20px var(--mono);
+}
+.m-evidence strong {
+  font: 500 15px/20px var(--sans);
+}
+.m-evidence .m-meta {
+  margin: 4px 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+}
+.m-cite {
+  margin-right: var(--space-3);
+  font: var(--type-small);
+}
+.m-day {
+  padding-bottom: 2px;
+}
+
+/* sources */
+.m-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.m-table th,
+.m-table td {
+  padding: 7px var(--space-4) 7px 0;
+  border-bottom: var(--hair);
+  font: var(--type-row);
+  text-align: left;
+}
+.m-table th:last-child,
+.m-table td:last-child {
+  padding-right: 0;
+}
+.m-table td {
+  font-weight: 400;
+}
+.m-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  border-bottom: var(--edge);
+}
+.m-table thead button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: var(--type-small);
+  white-space: nowrap;
+}
+.m-table thead [aria-sort='ascending'] button::after {
+  content: ' ↑';
+}
+.m-table thead [aria-sort='descending'] button::after {
+  content: ' ↓';
+}
+.m-table .is-num {
+  text-align: right;
+}
+.m-table td.is-num {
+  font: 400 12px/18px var(--mono);
+  white-space: nowrap;
+}
+.m-table th a {
+  text-decoration: none;
+}
+.m-table th a:hover {
+  text-decoration: underline 1px;
+  text-underline-offset: 3px;
+}
+.m-inbar {
+  height: 6px;
+  margin-right: var(--space-2);
+  display: inline-block;
+  background: var(--signal);
+  vertical-align: 1px;
+}
+.m-dot,
+.m-chip.is-status::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  margin-right: var(--space-2);
+  display: inline-block;
+  flex: none;
+  border: 1px solid var(--ink-3);
+  vertical-align: 1px;
+}
+.m-chip.is-status::before {
+  margin: 0;
+}
+.m-dot.is-ok,
+.m-chip.is-status.is-ok::before {
+  border-color: var(--signal);
+  background: var(--signal);
+}
+.m-dot.is-slow,
+.m-chip.is-status.is-slow::before {
+  border-color: var(--high);
+}
+.m-dot.is-down,
+.m-chip.is-status.is-down::before {
+  border-color: var(--high);
+  background: var(--high);
+}
+
+/* account */
+.m-setting {
+  padding: var(--space-4) 0 0;
+  display: grid;
+  grid-template-columns: 176px 1fr;
+  align-items: start;
+  gap: var(--space-2) var(--space-4);
+  border-top: var(--hair);
+}
+.m-setting h2 {
+  padding-top: 5px;
+}
+.m-setting > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+.m-setting > div > ul,
+.m-setting > div > form {
+  width: 100%;
+}
+.m-enter {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+.m-enter .m-form {
+  width: 100%;
+  max-width: 440px;
+}
+.m-recovery {
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  border: var(--edge);
+}
+.m-recovery code {
+  font: 500 18px/26px var(--mono);
+  overflow-wrap: anywhere;
+}
+.m-quota {
+  width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--ink-2);
+  font: var(--type-data);
+  padding-top: 7px;
+}
+.m-quota b {
+  color: var(--ink);
+  font-weight: 500;
+}
+.m-quota > i {
+  height: 4px;
+  background: var(--surface-sunk);
+}
+.m-quota i i {
+  height: 100%;
+  display: block;
+  background: var(--ink);
+}
+
+@media (max-width: 760px) {
+  .d-page__in {
+    padding: var(--space-6) var(--space-4) var(--space-12);
+  }
+  .m-list__from {
+    padding-top: 10px;
+    width: auto;
+    flex-direction: row;
+    justify-content: space-between;
+  }
+  .m-list > li:has(.m-list__from) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+  .m-list > .is-unread::before {
+    left: -12px;
+  }
+  .m-listlink {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .m-setting {
+    grid-template-columns: 1fr;
+  }
+  .m-inbar,
+  .m-table :is(th, td):nth-child(2),
+  .m-table :is(th, td):nth-child(4) {
+    display: none;
+  }
+}
+
+/* A report prints as a plain document. */
+@media print {
+  :root {
+    color-scheme: light !important;
+  }
+  html,
+  body,
+  #app,
+  .d-page {
+    height: auto;
+    overflow: visible;
+    display: block;
+  }
+  .m-nav,
+  .m-toasts,
+  .d-page__head .m-actions {
+    display: none;
+  }
+  .m-evidence > li {
+    break-inside: avoid;
+  }
+}
