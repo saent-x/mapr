@@ -2,11 +2,11 @@ import { signal } from '@preact/signals';
 import { useEffect, useRef } from 'preact/hooks';
 import { brief } from '../answer';
 import { byWeight, day, ms } from '../format';
-import { count, filtered, hours, cats, sevs, listed, loaded, pastLoading, replay, retry, selectedId } from '../state';
+import { count, filtered, liveCount, hours, cats, sevs, listed, loaded, pastLoading, replay, retry, selectedId } from '../state';
 import { CitedText, EventRow } from './bits';
 
 type Tab = 'latest' | 'top' | 'brief';
-const tab = signal<Tab>('latest');
+export const tab = signal<Tab>('latest');
 const STEP = 60;
 const room = signal(STEP);
 
@@ -44,7 +44,8 @@ export function Feed() {
             </button>
           ))}
         </span>
-        <span class="m-readout">{t === 'brief' ? day(ms(`${brief.value!.day}T00:00:00Z`)) : count(all.length)}</span>
+        {/* the top bar already counts every event; say how many only when this list holds fewer */}
+        <span class="m-readout">{t === 'brief' ? day(ms(`${brief.value!.day}T00:00:00Z`)) : all.length !== liveCount.value && count(all.length)}</span>
       </div>
       <div class="m-feed__list" ref={list}>
         {t === 'brief' ? <BriefText /> : rows.length ? (

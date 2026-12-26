@@ -26,7 +26,6 @@ export function AnswerPanel() {
   if (!q) return null;
   const hits = shown.value;
   const rows = byCountry(hits);
-  const high = hits.filter((e) => (e.severity ?? 0) >= 3).length;
   const a = answer.value;
   const watch = watchFor(q.text);
   const nums = new Map(numbered.value.map((x) => [x.id, x.n]));
@@ -69,13 +68,7 @@ export function AnswerPanel() {
         </div>
       )}
       <p class="m-tally" role="status">
-        {hits.length > 0 && (
-          <>
-            <span><b>{count(hits.length)}</b> {hits.length === 1 ? 'event' : 'events'}</span>
-            <span><b>{num(rows.length)}</b> {rows.length === 1 ? 'country' : 'countries'}</span>
-            <span class={high ? 'is-high' : ''}><b>{count(high)}</b> high</span>
-          </>
-        )}
+        {hits.length > 0 && <span><b>{count(hits.length)}</b> {hits.length === 1 ? 'event' : 'events'}</span>}
         {busy && <i class="m-busy" aria-label="Searching" />}
         {failed && (
           <span class="m-tally__failed">
@@ -146,7 +139,7 @@ function Written({ q, nums }: { q: Query; nums: Map<number, number> }) {
   const a = answer.value;
   if (!a)
     return shown.value.length ? (
-      <button type="button" class="m-btn m-btn--wide" onClick={() => void writeAnswer(q)}>
+      <button type="button" class="m-btn m-btn--solid m-btn--wide" onClick={() => void writeAnswer(q)}>
         Write an answer
       </button>
     ) : null;

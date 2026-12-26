@@ -4,7 +4,7 @@ import { num } from '../format';
 import { go, route, type Page } from '../router';
 import { link, liveCount, loaded, mode, now, query, theme } from '../state';
 import { Icon } from './icons';
-import { Menu } from './bits';
+import { Facts, Menu } from './bits';
 
 const PAGES: Array<[Page, string, string]> = [
   ['map', '/', 'Map'],
@@ -40,10 +40,7 @@ export function Nav() {
       <span class="m-status">
         <span class={`m-live is-${link.value}`} />
         <strong>{LINK[link.value]}</strong>
-        <span class="m-status__more">
-          {loaded.value === 'ready' && `${num(liveCount.value)} events · `}
-          {new Date(now.value).toISOString().slice(11, 16)} UTC
-        </span>
+        <Facts class="m-status__more" items={[loaded.value === 'ready' && `${num(liveCount.value)} events`, `${new Date(now.value).toISOString().slice(11, 16)} UTC`]} />
       </span>
       <span class="m-nav__gap" />
       {page === 'map' && <ModeSwitch />}

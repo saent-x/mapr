@@ -58,7 +58,7 @@
 }
 .m-label b {
   color: var(--signal);
-  font: 500 11px/17px var(--mono);
+  font: 500 11px/17px var(--sans);
 }
 .m-label.is-severe b {
   color: var(--high);
@@ -89,7 +89,7 @@
   border-radius: var(--radius-1);
   background: var(--signal);
   color: var(--surface);
-  font: 500 11px/20px var(--mono);
+  font: 500 11px/20px var(--sans);
   text-align: center;
 }
 .m-pin.is-severe {
@@ -116,8 +116,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.m-callout span {
-  display: block;
+.m-callout > span {
+  display: flex;
   color: var(--ink-2);
   font: var(--type-data);
 }

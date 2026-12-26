@@ -6,7 +6,7 @@ import { ApiFailure } from '../api';
 import { download, fileName } from '../export';
 import { fullDate, ms, plural, safeUrl, when } from '../format';
 import { go, mapPath, route } from '../router';
-import { CitedText, copy, Severity, whereIs } from '../ui/bits';
+import { CitedText, copy, Facts, Severity, whereIs } from '../ui/bits';
 import { IconButton } from '../ui/icons';
 import { toast } from '../state';
 import { Page } from './Page';
@@ -100,9 +100,7 @@ function ReportView({ id }: { id: string }) {
         </>
       }
     >
-      <p class="m-meta">
-        {fullDate(ms(r.created_at))} · <a href={mapPath(null, r.question)}>{r.question}</a>
-      </p>
+      <Facts class="m-meta" block items={[fullDate(ms(r.created_at)), <a href={mapPath(null, r.question)}>{r.question}</a>]} />
       <article class="m-prose">
         <CitedText text={r.text} number={(x) => n.get(x)} />
       </article>
@@ -116,7 +114,7 @@ function ReportView({ id }: { id: string }) {
               </a>
               <span class="m-meta">
                 <Severity level={e.severity} />
-                <span>{[whereIs(e), plural(e.source_count, 'source'), when(e.last_seen, 0)].filter(Boolean).join(' · ')}</span>
+                <Facts items={[whereIs(e), plural(e.source_count, 'source'), when(e.last_seen, 0)]} />
               </span>
               {e.sources.map((s) => (
                 <a key={s.url} class="m-cite" href={safeUrl(s.url)} target="_blank" rel="noopener noreferrer">

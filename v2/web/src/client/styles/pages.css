@@ -131,7 +131,7 @@
 }
 .m-evidence > li > b {
   color: var(--signal);
-  font: 500 12px/20px var(--mono);
+  font: 500 12px/20px var(--sans);
 }
 .m-evidence strong {
   font: 500 15px/20px var(--sans);
@@ -193,7 +193,7 @@
   text-align: right;
 }
 .m-table td.is-num {
-  font: 400 12px/18px var(--mono);
+  font: 400 12px/18px var(--sans);
   white-space: nowrap;
 }
 .m-table th a {

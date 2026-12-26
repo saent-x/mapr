@@ -22,15 +22,17 @@ Every value is a token in [`v2/web/src/client/styles/tokens.css`](v2/web/src/cli
 
 ## Type
 
-- Geist for names and prose. Geist Mono for every number, time and coordinate, with tabular figures.
+- Geist for everything, with tabular figures so numbers line up. Geist Mono only for literal codes, such as the recovery code.
+- Facts that sit side by side are kept apart by space, never joined with `·` or `|`.
 - Both fonts carry Latin, Cyrillic and Vietnamese. Headlines in other scripts use the reader's own fonts and their own direction.
-- Use the `type-*` tokens. There are eight, from 11px data to the 28px page title.
+- Use the `type-*` tokens. There are eight, from 12px data to the 28px page title.
 
 ## Shape and space
 
 - Square by default. Chips, buttons, pins and the avatar have a 2px radius. Only the chat input, its buttons and the live dot are round.
 - Edges are 1px. `edge` is for what can be opened or pressed, `hair` divides rows. The one shadow sits under the chat input.
-- The reader's own words, a note on a saved event, stand beside a 2px rule. Nothing from the feeds does.
+- No coloured bars on the edge of a block, and no border inside a bordered box: a group of choices sits in one sunk tray.
+- One filled button per view, for its main action.
 - Spacing uses the `space-*` steps.
 
 ## Map
@@ -47,12 +49,13 @@ Every value is a token in [`v2/web/src/client/styles/tokens.css`](v2/web/src/cli
 - The map fills the screen. Lists are its margins: the feed or the answer on the left, layers or the open event on the right, the input under the middle.
 - The map centres on the part of it that is not covered.
 - On a phone the panels share one sheet with three heights, and the input stays at the foot.
-- Every view has its own address, so it can be shared, reloaded and left with the back button.
+- Every view has its own address, so it can be shared, reloaded and left with the back button. That includes globe or flat, the time window and the feed order.
 
 ## Motion
 
 - `tick` (120ms) for hover and press, `move` (240ms) for sheets and messages. A new row flashes for 1200ms.
-- With reduced motion nothing drifts, pulses or flies. Updates still arrive.
+- Nothing pulses, blinks or shimmers, the live dot and loading placeholders included.
+- With reduced motion nothing drifts or flies. Updates still arrive.
 
 ## Words
 

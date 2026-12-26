@@ -560,7 +560,7 @@ export const callouts = computed<Callout[]>(() => {
       key,
       n: String(n),
       name: s.name,
-      meta: [plural(e.source_count, 'source'), e.category].filter(Boolean).join(' · '),
+      meta: [plural(e.source_count, 'source'), e.category].filter((x): x is string => !!x),
       title: e.title,
       severe: (e.severity ?? 0) >= 3,
       card: out.size < 4 && selectedId.value === null,
