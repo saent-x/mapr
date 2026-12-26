@@ -80,4 +80,11 @@ describe('fetchFeed', () => {
     agent.get('https://a.example').intercept({ path: '/gone' }).reply(410, 'gone');
     await expect(fetchFeed('https://a.example/gone', opts())).rejects.toMatchObject({ name: 'FetchError', status: 410 });
   });
+  it('can send plain headers, and passes on how long a busy site asks to wait', async () => {
+    agent
+      .get('https://feeds.example.com')
+      .intercept({ path: '/rss', headers: { accept: '*/*', 'user-agent': /^Mozilla\/5\.0 \(compatible; MAPR/ } })
+      .reply(429, '', { headers: { 'retry-after': '3600' } });
+    await expect(fetchFeed('https://feeds.example.com/rss', opts({ plainHeaders: true }))).rejects.toMatchObject({ status: 429, retryAfterS: 3600 });
+  });
 });

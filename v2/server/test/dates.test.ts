@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseDateRaw, parseFeedDate } from '../src/feeds/dates.js';
+import { dateFromUrl, parseDateRaw, parseFeedDate } from '../src/feeds/dates.js';
 
 const iso = (d: Date | null) => d?.toISOString() ?? null;
 const NOW = new Date('2026-10-23T12:00:00Z');
@@ -20,6 +20,8 @@ describe('parseFeedDate', () => {
     ['2026-10-21 08:15:00', '2026-10-21T08:15:00.000Z'],
     ['2026-10-21', '2026-10-21T00:00:00.000Z'],
     ['20261021T081500Z', '2026-10-21T08:15:00.000Z'],
+    ['21.10.2026T08:15:00 +0200', '2026-10-21T06:15:00.000Z'],
+    ['1.10.2026 08:15', '2026-10-01T08:15:00.000Z'],
     ['  Tue, 21   Oct 2026 08:15:00 GMT  ', '2026-10-21T08:15:00.000Z'],
   ])('parses %s', (input, expected) => {
     expect(iso(parseFeedDate(input, NOW))).toBe(expected);
@@ -41,5 +43,15 @@ describe('parseFeedDate', () => {
   });
   it('rejects unknown zone names rather than guessing', () => {
     expect(parseDateRaw('Tue, 21 Oct 2026 08:15:00 XYZT')).not.toEqual(new Date('2026-10-21T08:15:00Z'));
+  });
+});
+
+describe('dateFromUrl', () => {
+  it('reads the day from a dated article path, never the future', () => {
+    expect(iso(dateFromUrl('https://x.example/2026/10/21/story', NOW))).toBe('2026-10-21T12:00:00.000Z');
+    expect(iso(dateFromUrl('https://x.example/news/2026-10-23/story', new Date('2026-10-23T06:00:00Z')))).toBe('2026-10-23T06:00:00.000Z');
+    expect(dateFromUrl('https://x.example/2026/13/40/story', NOW)).toBeNull();
+    expect(dateFromUrl('https://x.example/2027/01/02/story', NOW)).toBeNull();
+    expect(dateFromUrl('https://x.example/story-20261021', NOW)).toBeNull();
   });
 });

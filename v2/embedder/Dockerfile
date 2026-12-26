@@ -1,4 +1,4 @@
-# MAPR v2 embedding service (CPU). Also runs the bake-off: same image, same code path.
+# MAPR v2 embedding and geocoding service (CPU).
 FROM python:3.12.15-slim-trixie
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -12,10 +12,10 @@ RUN pip install -r requirements-torch-cpu.txt \
  && pip install -r requirements.txt
 
 COPY mapr_embedder ./mapr_embedder
-COPY bakeoff ./bakeoff
 
 RUN useradd --uid 10001 --create-home app \
  && install -d -o 10001 -g 10001 /models
+LABEL studio.stbrn.mapr=embedder
 USER 10001
 
 # 12 vCPU host. One process, one model; torch uses every thread for each batch.

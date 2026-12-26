@@ -3,6 +3,4 @@
 .pytest_cache
 .ruff_cache
 tests
-bakeoff/runs
-bakeoff/results.json
-bakeoff/results.md
+bakeoff

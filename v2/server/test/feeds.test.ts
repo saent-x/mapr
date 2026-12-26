@@ -94,12 +94,54 @@ describe('robustness', () => {
     expect(f.items[0]!.bodyText).toBe(long);
   });
   it('uses the lead as title when the title is missing', () => {
-    const f = parseFeed(`<rss version="2.0"><channel><item><link>https://x.example/1</link><description>Something happened</description></item></channel></rss>`);
-    expect(f.items[0]!.title).toBe('Something happened');
+    const f = parseFeed(`<rss version="2.0"><channel><item><link>https://x.example/1</link><description>Something happened in Suva</description></item></channel></rss>`);
+    expect(f.items[0]!.title).toBe('Something happened in Suva');
   });
   it('prefers feedburner:origLink over the redirect link', () => {
     const f = parseFeed(`<rss version="2.0" xmlns:feedburner="http://rssnamespace.org/feedburner/ext/1.0"><channel><item><title>t</title><link>https://feeds.feedburner.com/~r/x/1</link><feedburner:origLink>https://real.example/a</feedburner:origLink></item></channel></rss>`);
     expect(f.items[0]!.link).toBe('https://real.example/a');
+  });
+});
+
+describe('aggregators and sloppy feeds', () => {
+  const feed = (items: string) => parseFeed(`<rss version="2.0"><channel><title>t</title>${items}</channel></rss>`, 'https://f.example/rss', new Date('2026-12-25T03:00:00Z')).items;
+
+  it('credits a Google News item to its outlet and drops the echo of the headline', () => {
+    const [it0] = feed(`<item><title>Kuwait raises oil output - Arab Times</title><link>https://news.google.com/rss/articles/CBMi1?oc=5</link>
+      <pubDate>Thu, 24 Dec 2026 20:00:00 GMT</pubDate><source url="https://arabtimes.example">Arab Times</source>
+      <description>&lt;a href="x"&gt;Kuwait raises oil output&lt;/a&gt;&amp;nbsp;Arab Times</description></item>`);
+    expect(it0).toMatchObject({ title: 'Kuwait raises oil output', outlet: 'Arab Times', lead: '', bodyText: '' });
+  });
+
+  it('drops the section pages Google indexes', () => {
+    expect(feed(`<item><title>All News - News Room</title><link>https://news.google.com/rss/articles/CBMi2</link><source url="https://n.example">News Room</source></item>`)).toEqual([]);
+  });
+
+  it('makes a headline of a social post, without its links and labels', () => {
+    const post = (html: string) => feed(`<item><link>https://m.example/@a/1</link><description><![CDATA[${html}]]></description></item>`)[0];
+    expect(post('<p>#<span>NWS</span> #<span>flood</span> Flash Flood Warning for Jefferson, LA <a href="#">https://weather.example/x</a></p>')!.title).toBe('Flash Flood Warning for Jefferson, LA');
+    expect(post('Magnitude 5.1 #earthquake off Honshu. No tsunami warning was issued, and trains in Sendai and Morioka went back to their normal timetable within the hour. reut.example/3YNTALi #Japan #quake')).toMatchObject({
+      title: 'Magnitude 5.1 earthquake off Honshu.',
+      lead: 'No tsunami warning was issued, and trains in Sendai and Morioka went back to their normal timetable within the hour.',
+    });
+    expect(post('#breakingnews https://x.example/1')).toBeUndefined();
+  });
+
+  it('leaves <source> alone elsewhere', () => {
+    const [it0] = feed('<item><title>A - B</title><link>https://x.example/a</link><source url="https://b.example">B</source></item>');
+    expect(it0).toMatchObject({ title: 'A - B', outlet: null });
+  });
+
+  it('does not repeat the headline in the lead', () => {
+    const [a, b] = feed(`<item><title>Port closed</title><link>https://x.example/a</link><description>Port closed. Ships wait offshore.</description></item>
+      <item><title>Port closed</title><link>https://x.example/b</link><description>PORT CLOSED</description></item>`);
+    expect(a!.lead).toBe('Ships wait offshore.');
+    expect(b!.lead).toBe('');
+  });
+
+  it('falls back to the date in the link', () => {
+    const [it0] = feed('<item><title>Undated</title><link>https://x.example/2026/12/24/undated</link></item>');
+    expect(it0!.publishedAt?.toISOString()).toBe('2026-12-24T12:00:00.000Z');
   });
 });
 

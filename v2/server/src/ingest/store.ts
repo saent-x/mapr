@@ -1,54 +1,63 @@
+import { createHash } from 'node:crypto';
 import { withTx, type Db } from '../db.js';
-import { bandKeys, dedupText, minhash } from '../dedup/minhash.js';
 import type { ParsedItem } from '../feeds/parse.js';
 import { canonicalUrl } from '../url/canonical.js';
 
-export interface StoreResult {
-  seen: number;
-  inserted: number;
-  insertedIds: number[];
+/** Older items are not news any more; feeds list them for weeks. */
+export const MAX_ITEM_AGE_HOURS = 48;
+
+export interface StoreOptions {
+  preferHttps: boolean;
+  lang: string | null;
+  /** First look at this feed: its undated items may be of any age, so they are only remembered. */
+  firstLook: boolean;
 }
 
-/**
- * Insert new articles from one feed. Exact dedup is the canonical URL
- * (articles.url UNIQUE); each new row gets its MinHash signature and LSH bands.
- */
+const hash64 = (s: string) => createHash('sha256').update(s).digest().readBigInt64BE(0);
+
+/** Insert what is new in one feed. Exact dedup is the canonical URL (articles.url is UNIQUE). Returns how many were. */
 export async function storeItems(
   db: Db,
-  sourceId: number,
+  source: { id: number; name: string },
   items: ParsedItem[],
-  opts: { preferHttps: boolean; lang: string | null },
-): Promise<StoreResult> {
+  opts: StoreOptions,
+  now = Date.now(),
+): Promise<number> {
   const byUrl = new Map<string, ParsedItem>();
   for (const it of items) {
+    if (it.publishedAt && now - it.publishedAt.getTime() > MAX_ITEM_AGE_HOURS * 3_600_000) continue;
     const url = canonicalUrl(it.link, { preferHttps: opts.preferHttps });
     if (url && !byUrl.has(url)) byUrl.set(url, it);
   }
-  if (byUrl.size === 0) return { seen: 0, inserted: 0, insertedIds: [] };
+  if (byUrl.size === 0) return 0;
 
   return withTx(db, async (tx) => {
-    const existing = await tx.query<{ url: string }>('SELECT url FROM articles WHERE url = ANY($1::text[])', [[...byUrl.keys()]]);
-    for (const r of existing.rows) byUrl.delete(r.url);
-    const insertedIds: number[] = [];
-    for (const [url, it] of byUrl) {
-      const sig = minhash(dedupText(it.title, it.lead));
-      const r = await tx.query<{ id: string }>(
-        `INSERT INTO articles (source_id, url, title, lead, body_text, lang, published_at, minhash)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         ON CONFLICT (url) DO NOTHING RETURNING id`,
-        [sourceId, url, it.title, it.lead || null, it.bodyText || null, opts.lang?.slice(0, 35) ?? null, it.publishedAt, sig],
+    // Undated items are new only the first time their URL is seen, also after the article row expired.
+    const undated = new Map([...byUrl].filter(([, it]) => !it.publishedAt).map(([url]) => [hash64(url).toString(), url]));
+    if (undated.size) {
+      const seen = await tx.query<{ url_hash: string; fresh: boolean }>(
+        `INSERT INTO undated_seen (url_hash) SELECT unnest($1::bigint[])
+         ON CONFLICT (url_hash) DO UPDATE SET seen_on = current_date
+         RETURNING url_hash, (xmax = 0) AS fresh`,
+        [[...undated.keys()]],
       );
-      const id = r.rows[0] ? Number(r.rows[0].id) : null;
-      if (id === null) continue;
-      insertedIds.push(id);
-      if (sig) {
-        await tx.query(
-          `INSERT INTO article_bands (band_key, article_id)
-           SELECT unnest($1::bigint[]), $2 ON CONFLICT DO NOTHING`,
-          [bandKeys(sig), id],
-        );
-      }
+      for (const r of seen.rows) if (!r.fresh || opts.firstLook) byUrl.delete(undated.get(r.url_hash)!);
     }
-    return { seen: items.length, inserted: insertedIds.length, insertedIds };
+    const rows = [...byUrl].map(([url, it]) => ({
+      url,
+      title: it.title,
+      lead: it.lead || null,
+      body_text: it.bodyText || null,
+      published_at: it.publishedAt,
+      outlet: it.outlet ?? source.name,
+    }));
+    const r = await tx.query(
+      `INSERT INTO articles (source_id, lang, url, title, lead, body_text, published_at, outlet)
+       SELECT $1, $2, x.url, x.title, x.lead, x.body_text, x.published_at, x.outlet
+       FROM jsonb_to_recordset($3::jsonb) AS x(url text, title text, lead text, body_text text, published_at timestamptz, outlet text)
+       ON CONFLICT (url) DO NOTHING`,
+      [source.id, opts.lang?.slice(0, 35) ?? null, JSON.stringify(rows)],
+    );
+    return r.rowCount ?? 0;
   });
 }

@@ -25,6 +25,7 @@ _LEADING = ("the ", "northern ", "southern ", "eastern ", "western ", "central "
 _TRAILING = (
     " region", " province", " oblast", " state", " city", " governorate", " district", " county", " prefecture",
     " territory", " area", " municipality", " department", " island", " islands",
+    " parish", " refugee camp", " camp", " port", " airport", " peninsula",
 )  # fmt: skip
 
 

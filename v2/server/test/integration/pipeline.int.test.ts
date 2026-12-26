@@ -1,47 +1,34 @@
-// End-to-end against a real ParadeDB: store -> near-dup -> embed -> cluster
-// -> triage jobs -> job runner with budget gate -> local API.
-import type { AddressInfo } from 'node:net';
+// Feeds -> articles -> events -> retention, against a real ParadeDB.
 import { MockAgent } from 'undici';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { clusterPending, pendingBacklog, type ClusterConfig } from '../../src/cluster/pipeline.js';
-import { cosine } from '../../src/cluster/decide.js';
+import { EventIndex } from '../../src/cluster/index.js';
+import { clusterPending, pendingBacklog } from '../../src/cluster/pipeline.js';
 import { applyMigrations, createPool, type Db } from '../../src/db.js';
 import { embedText, HttpEmbedder } from '../../src/embed/client.js';
+import { changedEvents, eventDetail, setPinned } from '../../src/http/events.js';
 import type { ParsedItem } from '../../src/feeds/parse.js';
-import { createApiServer } from '../../src/http/server.js';
-import { dueSources, pollSource, type PollConfig } from '../../src/ingest/poller.js';
+import { pollDue, type PollDeps } from '../../src/ingest/poller.js';
 import { storeItems } from '../../src/ingest/store.js';
-import { BudgetGate, recordNeurons } from '../../src/jobs/budget.js';
-import { enqueue } from '../../src/jobs/queue.js';
-import { JobRunner } from '../../src/jobs/runner.js';
-import { dropAgedTriageJobs, triageHandlers, type TriageEvent } from '../../src/jobs/triage.js';
 import { log as rootLog, setLogLevel } from '../../src/log.js';
 import { seedSources } from '../../src/seed.js';
-import { fakeVector, startFakeEmbedder } from '../helpers/fakeEmbedder.js';
+import { Prior } from '../../src/triage/prior.js';
+import { cosine, fakeVector, startFakeEmbedder } from '../helpers/fakeEmbedder.js';
 import { dockerAvailable, MIGRATIONS_DIR, startDb, type TestDb } from '../helpers/pg.js';
 
 const HAVE_DB = dockerAvailable();
 if (!HAVE_DB) console.warn('integration tests skipped: no Docker daemon and no TEST_DATABASE_URL');
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Json = any;
 const H = 3_600_000;
 const ago = (hours: number) => new Date(Date.now() - hours * H);
-const item = (link: string, title: string, lead: string, publishedAt: Date | null = ago(1)): ParsedItem => ({
-  title,
-  link,
-  lead,
-  bodyText: lead,
-  publishedAt,
+const item = (link: string, title: string, lead: string, publishedAt: Date | null = ago(1), outlet: string | null = null): ParsedItem => ({
+  title, link, lead, bodyText: lead, publishedAt, outlet,
 });
+const OPTS = { preferHttps: true, lang: 'en', firstLook: false };
+const PARAMS = { threshold: 0.8, windowHours: 48, maxAgeHours: 96 };
 
 const QUAKE = {
   title: 'Magnitude 6.1 earthquake strikes northern Chile coast',
   lead: 'The quake struck at a depth of 35 km early on Tuesday, the US Geological Survey said, cutting power to thousands of homes near Antofagasta.',
-};
-const QUAKE_SYNDICATED = {
-  title: QUAKE.title,
-  lead: QUAKE.lead + ' Officials said there were no immediate reports of casualties.',
 };
 const QUAKE_REWRITE = {
   title: 'Magnitude 6.1 earthquake strikes coast of northern Chile',
@@ -52,31 +39,31 @@ const BUDGET = {
   lead: 'Lawmakers approved the spending plan by a narrow margin late on Monday following weeks of coalition talks over defence funding.',
 };
 
-describe.skipIf(!HAVE_DB)('pipeline against ParadeDB', () => {
+describe.skipIf(!HAVE_DB)('ingest and clustering against ParadeDB', () => {
   let tdb: TestDb;
   let db: Db;
   let emb: Awaited<ReturnType<typeof startFakeEmbedder>>;
-  let cfg: ClusterConfig;
-  let src: Record<string, number>;
+  let index: EventIndex;
+  let src: Record<string, { id: number; name: string }>;
   const log = rootLog.child({ test: 'int' });
 
   beforeAll(async () => {
     setLogLevel('error');
     tdb = await startDb();
     db = createPool(tdb.url, 6);
-    expect(await applyMigrations(db, MIGRATIONS_DIR)).toContain('0002_ingestor.sql');
+    expect(await applyMigrations(db, MIGRATIONS_DIR)).toContain('0006_one_event_one_story.sql');
     expect(await applyMigrations(db, MIGRATIONS_DIR)).toEqual([]); // recorded, not re-applied
     emb = await startFakeEmbedder();
-    cfg = { threshold: 0.82, windowHours: 48, lookbackDays: 7, nearDupThreshold: 0.6, embedBatch: 32 };
+    index = await EventIndex.load(db, PARAMS);
     await seedSources(db, [
       { name: 'Wire A', url: 'https://a.example/rss', kind: 'rss', region: 'GLOBAL' },
       { name: 'Wire B', url: 'https://b.example/rss', kind: 'rss', region: 'GLOBAL' },
       { name: 'Wire C', url: 'https://c.example/rss', kind: 'rss', region: 'LATAM' },
-      { name: 'Wire D', url: 'https://d.example/rss', kind: 'rss', region: 'EU' },
-      { name: 'GDELT', url: 'conflict OR protest', kind: 'gdelt', region: 'GLOBAL' },
+      { name: 'News search', url: 'https://d.example/rss', kind: 'rss', region: 'KW' },
+      { name: 'GDELT', url: 'theme:TERROR', kind: 'gdelt', region: 'GLOBAL' },
     ]);
     const r = await db.query<{ id: number; name: string }>('SELECT id, name FROM sources');
-    src = Object.fromEntries(r.rows.map((x) => [x.name, x.id]));
+    src = Object.fromEntries(r.rows.map((x) => [x.name, x]));
   });
 
   afterAll(async () => {
@@ -85,346 +72,226 @@ describe.skipIf(!HAVE_DB)('pipeline against ParadeDB', () => {
     await tdb?.stop();
   });
 
-  const embedder = () => new HttpEmbedder({ url: emb.url, batchSize: 32, backoffMs: 1 });
-  const run = () => clusterPending({ db, embedder: embedder(), cfg, log });
+  const run = (ix = index) =>
+    clusterPending({ db, embedder: new HttpEmbedder({ url: emb.url, batchSize: 32, backoffMs: 1 }), index: ix, prior: new Prior(), embedBatch: 32, log });
 
   it('test texts behave as intended under the fake embedder', () => {
     const v = (x: { title: string; lead: string }) => fakeVector(embedText(x.title, x.lead));
-    expect(cosine(v(QUAKE), v(QUAKE_REWRITE))).toBeGreaterThanOrEqual(0.82);
+    expect(cosine(v(QUAKE), v(QUAKE_REWRITE))).toBeGreaterThanOrEqual(0.8);
     expect(cosine(v(QUAKE), v(BUDGET))).toBeLessThan(0.5);
   });
 
-  it('seeds sources idempotently, GDELT disabled', async () => {
-    const again = await seedSources(db, [{ name: 'Wire A (renamed)', url: 'https://a.example/rss', kind: 'rss', region: 'GLOBAL' }]);
-    expect(again).toEqual({ inserted: 0, updated: 1 });
-    const g = await db.query(`SELECT enabled FROM sources WHERE kind = 'gdelt'`);
-    expect(g.rows[0].enabled).toBe(false);
+  it('stores each article once, and only while it is news', async () => {
+    const quake = item('https://a.example/quake?utm_source=rss#x', QUAKE.title, QUAKE.lead);
+    const old = item('https://a.example/last-week', 'Last week', '', ago(49));
+    expect(await storeItems(db, src['Wire A']!, [quake, old], OPTS)).toBe(1);
+    expect(await storeItems(db, src['Wire B']!, [item('http://A.example/quake/?fbclid=1', QUAKE.title, QUAKE.lead)], OPTS)).toBe(0);
+    expect((await db.query('SELECT url FROM articles')).rows).toEqual([{ url: 'https://a.example/quake' }]);
   });
 
-  it('dedups exact URLs after canonicalisation', async () => {
-    const a = await storeItems(db, src['Wire A']!, [item('https://a.example/quake?utm_source=rss#x', QUAKE.title, QUAKE.lead)], { preferHttps: true, lang: 'en' });
-    expect(a.inserted).toBe(1);
-    const again = await storeItems(db, src['Wire B']!, [item('http://A.example/quake/?fbclid=1', QUAKE.title, QUAKE.lead)], { preferHttps: true, lang: 'en' });
-    expect(again.inserted).toBe(0);
-    const row = await db.query(`SELECT url, array_length(minhash, 1) AS n FROM articles`);
-    expect(row.rows).toEqual([{ url: 'https://a.example/quake', n: 128 }]);
-    const bands = await db.query('SELECT count(*)::int AS n FROM article_bands');
-    expect(bands.rows[0].n).toBe(32);
+  it('takes an undated item as new only the first time, also after its article expired', async () => {
+    const undated = item('https://c.example/undated', 'Undated story about harbour dredging', '', null);
+    const archive = item('https://c.example/archive', 'Undated story from the archive', '', null);
+    expect(await storeItems(db, src['Wire C']!, [archive], { ...OPTS, firstLook: true })).toBe(0);
+    expect(await storeItems(db, src['Wire C']!, [archive, undated], OPTS)).toBe(1);
+    await db.query(`DELETE FROM articles WHERE url = 'https://c.example/undated'`);
+    expect(await storeItems(db, src['Wire C']!, [archive, undated], OPTS)).toBe(0);
   });
 
-  it('clusters into events: near-dup attaches, similar joins, unrelated creates', async () => {
-    await storeItems(db, src['Wire B']!, [item('https://b.example/world/chile-quake', QUAKE_SYNDICATED.title, QUAKE_SYNDICATED.lead)], { preferHttps: true, lang: 'en' });
-    await storeItems(db, src['Wire C']!, [item('https://c.example/chile', QUAKE_REWRITE.title, QUAKE_REWRITE.lead)], { preferHttps: true, lang: 'en' });
-    await storeItems(db, src['Wire A']!, [item('https://a.example/budget', BUDGET.title, BUDGET.lead)], { preferHttps: true, lang: 'en' });
+  it('clusters: a similar report joins, an unrelated one starts an event', async () => {
+    await storeItems(db, src['Wire B']!, [item('https://b.example/world/chile-quake', QUAKE.title, `${QUAKE.lead} No casualties.`)], OPTS);
+    await storeItems(db, src['Wire C']!, [item('https://c.example/chile', QUAKE_REWRITE.title, QUAKE_REWRITE.lead)], OPTS);
+    await storeItems(db, src['Wire A']!, [item('https://a.example/budget', BUDGET.title, BUDGET.lead)], OPTS);
+    expect(await run()).toEqual({ created: 2, joined: 2, merged: 0, skipped: 0, failed: 0 });
 
-    const before = emb.calls.flat().length;
-    const s = await run();
-    expect(s).toEqual({ created: 2, joined: 1, nearDup: 1, skipped: 0, failed: 0 });
-    // The near-duplicate was never embedded.
-    expect(emb.calls.flat().length - before).toBe(3);
-
-    const ev = await db.query(`SELECT id, title, article_count, source_count, centroid IS NOT NULL AS has_c FROM events ORDER BY id`);
+    const ev = await db.query(`SELECT id, title, article_count, source_count, cohesion, vec_weight FROM events ORDER BY id`);
     expect(ev.rows).toHaveLength(2);
     const [quake, budget] = ev.rows;
-    expect(quake).toMatchObject({ title: QUAKE.title, article_count: 3, source_count: 3, has_c: true });
+    expect(quake).toMatchObject({ title: QUAKE.title, article_count: 3, source_count: 3 });
+    expect(quake.cohesion).toBeGreaterThan(0.85);
+    expect(quake.cohesion).toBeLessThan(1);
+    expect(quake.vec_weight).toBeCloseTo(3, 2);
     expect(budget).toMatchObject({ title: BUDGET.title, article_count: 1, source_count: 1 });
-
-    const es = await db.query(`SELECT source_id, url, span FROM event_sources WHERE event_id = $1 ORDER BY url`, [quake.id]);
+    const es = await db.query(`SELECT url, span FROM event_sources WHERE event_id = $1 ORDER BY url`, [quake.id]);
     expect(es.rows.map((r) => r.url)).toEqual(['https://a.example/quake', 'https://b.example/world/chile-quake', 'https://c.example/chile']);
     expect(es.rows.every((r) => r.span.length <= 300)).toBe(true);
 
-    const jobs = await db.query(`SELECT kind, dedupe_key, payload FROM jobs ORDER BY id`);
-    expect(jobs.rows.map((j) => [j.kind, j.dedupe_key])).toEqual([
-      ['geocode', `geo:${quake.id}:1`],
-      ['triage', `triage:${quake.id}:1`],
-      ['geocode', `geo:${quake.id}:3`],
-      ['re-triage', `triage:${quake.id}:3`],
-      ['geocode', `geo:${budget.id}:1`],
-      ['triage', `triage:${budget.id}:1`],
-    ]);
-    const pending = await db.query('SELECT count(*)::int AS n FROM articles WHERE event_id IS NULL');
-    expect(pending.rows[0].n).toBe(0);
+    // One triage job per event however many reports arrive, the widely reported one first.
+    const jobs = await db.query(`SELECT kind, dedupe_key FROM jobs ORDER BY priority DESC`);
+    expect(jobs.rows).toEqual([{ kind: 'triage', dedupe_key: `triage:${quake.id}` }, { kind: 'triage', dedupe_key: `triage:${budget.id}` }]);
   });
 
   it('is idempotent: a second run changes nothing', async () => {
-    const snap = async () =>
-      (await db.query(`SELECT id, article_count, source_count, centroid::text AS c FROM events ORDER BY id`)).rows;
+    const snap = async () => (await db.query(`SELECT id, article_count, source_count, centroid::text AS c FROM events ORDER BY id`)).rows;
     const before = await snap();
-    expect(await run()).toEqual({ created: 0, joined: 0, nearDup: 0, skipped: 0, failed: 0 });
+    expect(await run()).toEqual({ created: 0, joined: 0, merged: 0, skipped: 0, failed: 0 });
     expect(await snap()).toEqual(before);
-    expect((await db.query('SELECT count(*)::int AS n FROM jobs')).rows[0].n).toBe(6);
-    // Geocoding has its own tests (geocode.int.test.ts); the rest of this file is about triage.
-    await db.query(`DELETE FROM jobs WHERE kind = 'geocode'`);
   });
 
-  it('stores back-catalogue stories older than 48h without triaging them', async () => {
-    const title = 'Harbour authority publishes annual dredging report';
-    const lead = 'The harbour authority released its annual report on channel dredging, sediment volumes and maintenance spending for the past year.';
-    await storeItems(db, src['Wire D']!, [item('https://d.example/dredging-report', title, lead, ago(24 * 10))], { preferHttps: true, lang: 'en' });
-    const jobsBefore = (await db.query('SELECT count(*)::int AS n FROM jobs')).rows[0].n;
-    expect((await run()).created).toBe(1);
-    const ev = await db.query('SELECT id FROM events WHERE title = $1', [title]);
-    expect(ev.rows).toHaveLength(1);
-    expect((await db.query('SELECT count(*)::int AS n FROM jobs')).rows[0].n).toBe(jobsBefore);
-    await db.query('DELETE FROM articles WHERE event_id = $1', [ev.rows[0].id]);
-    await db.query('DELETE FROM events WHERE id = $1', [ev.rows[0].id]);
+  it('goes on after a restart where it left off', async () => {
+    const reloaded = await EventIndex.load(db, PARAMS);
+    expect(reloaded.size).toBe(index.size);
+    const v = fakeVector(embedText(QUAKE_REWRITE.title, QUAKE_REWRITE.lead));
+    const now = Date.now();
+    expect(reloaded.nearest(v, now, 'someone new')!.eventId).toBe(index.nearest(v, now, 'someone new')!.eventId);
+    expect(reloaded.nearest(v, now, 'someone new')!.similarity).toBeCloseTo(index.nearest(v, now, 'someone new')!.similarity, 2);
+  });
+
+  it('counts the outlets behind an aggregator, not the aggregator', async () => {
+    const t = 'Ferry sinks off Zanzibar with dozens aboard';
+    const l = 'A passenger ferry sank off Zanzibar on Thursday with dozens of people aboard, the coast guard said.';
+    await storeItems(db, src['News search']!, [item('https://news.example/1', t, l, ago(1), 'Daily One'), item('https://news.example/2', t, l, ago(1), 'Daily Two'), item('https://news.example/3', t, l, ago(1), 'Daily One')], OPTS);
+    expect(await run()).toMatchObject({ created: 1, joined: 2 });
+    expect((await db.query(`SELECT article_count, source_count FROM events WHERE title = $1`, [t])).rows).toEqual([{ article_count: 3, source_count: 2 }]);
+  });
+
+  it('makes one event of two once their coverage shows they are the same story', async () => {
+    // Two directions 0.72 apart, and reports in between that lean to the first.
+    const vec = (y: number) => {
+      const v = new Array<number>(1024).fill(0);
+      v[0] = 1 / Math.hypot(1, y);
+      v[1] = y / Math.hypot(1, y);
+      return v;
+    };
+    const y: Record<string, number> = { 'Blast heard in harbour': 0.4, 'Warehouse on fire': -0.4 };
+    const pass = async (title: string, outlet: string) => {
+      await storeItems(db, src['News search']!, [item(`https://news.example/m/${outlet}`, title, '', ago(1), outlet)], OPTS);
+      const embedder = { embed: async (texts: string[]) => texts.map((t) => vec(y[t.replace(/\W+$/, '')] ?? 0.1)) };
+      return clusterPending({ db, embedder, index, prior: new Prior(), embedBatch: 32, log });
+    };
+    const row = async (title: string) => (await db.query('SELECT * FROM events WHERE title = $1', [title])).rows[0];
+    await pass('Blast heard in harbour', 'One');
+    await pass('Warehouse on fire', 'Two');
+    const [blast, fire] = [await row('Blast heard in harbour'), await row('Warehouse on fire')];
+    // The desk already shows the second; the first was saved, and is where an earlier merge went.
+    await db.query('UPDATE events SET relevant = true, relevance_conf = 0.9, triaged_at = now(), triaged_sources = 1 WHERE id = $1', [fire.id]);
+    await db.query('UPDATE events SET pinned = true WHERE id = $1', [blast.id]);
+    await db.query(`INSERT INTO events (title, first_seen, last_seen, merged_into) VALUES ('Earlier merge', now(), now(), $1)`, [blast.id]);
+
+    const middle = [];
+    for (const outlet of ['Three', 'Four', 'Five']) middle.push(await pass('Explosion at port warehouse', outlet));
+    expect(middle.map((s) => [s.joined, s.merged])).toEqual([[1, 0], [1, 0], [0, 1]]);
+    expect(await row('Warehouse on fire')).toMatchObject({ relevant: true, pinned: true, article_count: 5, source_count: 5, merged_into: null });
+    expect(await row('Blast heard in harbour')).toMatchObject({ relevant: false, pinned: false, merged_into: fire.id, centroid: null });
+    expect((await row('Earlier merge')).merged_into).toBe(fire.id);
+    expect((await db.query('SELECT count(*)::int AS n FROM articles WHERE event_id = $1', [fire.id])).rows[0].n).toBe(5);
+    expect((await db.query(`SELECT dedupe_key FROM jobs WHERE (payload->>'event_id')::bigint = ANY ($1)`, [[blast.id, fire.id]])).rows.map((r) => r.dedupe_key).sort()).toEqual([`triage:${fire.id}`, `write:${fire.id}`]);
+    expect((await eventDetail(db, Number(blast.id)))!.event).toMatchObject({ id: Number(fire.id) });
+    expect(await setPinned(db, Number(blast.id), false)).toBe(true);
+    expect(await row('Warehouse on fire')).toMatchObject({ pinned: false });
+    await new Promise((r) => setTimeout(r, 1100)); // the feed holds the last second back
+    const changes = await changedEvents(db, { at: new Date(Date.now() - H).toISOString(), id: 0 }, 1000);
+    expect(changes.events.find((e) => e.id === Number(blast.id))).toMatchObject({ relevant: false, merged_into: Number(fire.id) });
+    expect(changes.events.find((e) => e.id === Number(fire.id))).toMatchObject({ relevant: true, merged_into: null, title_original: null });
+    expect((await EventIndex.load(db, PARAMS)).size).toBe(index.size);
+    await db.query('DELETE FROM events WHERE id = $1', [fire.id]); // the merged ones go with it
+    index.drop(Number(fire.id));
+    expect((await db.query(`SELECT count(*)::int AS n FROM events WHERE merged_into IS NOT NULL`)).rows[0].n).toBe(0);
+  });
+
+  it('asks for a second look once the outlets have doubled, unless the verdict was a clear no', async () => {
+    await db.query('DELETE FROM jobs');
+    const verdict = (title: string, relevant: boolean, conf: number) =>
+      db.query(`UPDATE events SET relevant = $2, relevance_conf = $3, triaged_at = now(), triaged_sources = 1, written_sources = 1 WHERE title = $1 RETURNING id`, [title, relevant, conf]);
+    await verdict(QUAKE.title, false, 0.95);
+    const budget = (await verdict(BUDGET.title, true, 0.9)).rows[0].id;
+    const more = async (n: number) => {
+      for (const [k, x] of [['q', QUAKE], ['b', BUDGET]] as const) {
+        await storeItems(db, src['News search']!, [item(`https://news.example/${k}${n}`, x.title, x.lead, ago(1), `Outlet ${n}`)], OPTS);
+      }
+      await run();
+      return (await db.query(`SELECT dedupe_key FROM jobs ORDER BY kind`)).rows.map((r) => r.dedupe_key);
+    };
+    expect(await more(1)).toEqual([]);
+    expect(await more(2)).toEqual([`triage:${budget}`, `write:${budget}`]);
   });
 
   it('reports how long the oldest unclustered article has waited, so a stalled embedder shows', async () => {
     expect(await pendingBacklog(db)).toEqual({ count: 0, oldestMin: 0 });
-    const title = 'Rail operator suspends night services for track repairs';
-    const lead = 'Night trains on the northern line are suspended for two weeks while crews replace worn track and signalling equipment.';
-    await storeItems(db, src['Wire D']!, [item('https://d.example/rail-repairs', title, lead)], { preferHttps: true, lang: 'en' });
-    await db.query(`UPDATE articles SET fetched_at = now() - interval '2 hours' WHERE url = 'https://d.example/rail-repairs'`);
+    await storeItems(db, src['Wire B']!, [item('https://b.example/rail', 'Rail repairs suspend night services', '')], OPTS);
+    await db.query(`UPDATE articles SET fetched_at = now() - interval '2 hours' WHERE url = 'https://b.example/rail'`);
     expect(await pendingBacklog(db)).toEqual({ count: 1, oldestMin: 120 });
-    await db.query(`DELETE FROM articles WHERE url = 'https://d.example/rail-repairs'`);
+    await db.query(`DELETE FROM articles WHERE url = 'https://b.example/rail'`);
   });
 
-  it('keeps events across days and runs, but not beyond the 48h window', async () => {
-    const story = (x: string) => ({
-      title: `Wildfire forces evacuation of ${x} mountain towns`,
-      lead: `Firefighters battled a fast moving wildfire near the ${x} mountain towns as strong winds pushed flames toward homes and roads were closed.`,
-      // Rewritten, not syndicated: few shared shingles (no MinHash near-duplicate), similar meaning.
-      lead2: `Roads were closed near the ${x} mountain towns, where firefighters battled flames from a fast moving wildfire pushed toward homes by strong winds.`,
-    });
-    const d = story('Sierra');
-    const v = (t: string, l: string) => fakeVector(embedText(t, l));
-    expect(cosine(v(d.title, d.lead), v(`${d.title} overnight`, d.lead2))).toBeGreaterThanOrEqual(0.82);
-    await storeItems(db, src['Wire A']!, [item('https://a.example/fire-1', d.title, d.lead, ago(40))], { preferHttps: true, lang: 'en' });
-    await run();
-    // Separate run, 40h later, different source and wording: same event.
-    await storeItems(db, src['Wire D']!, [item('https://d.example/fire-2', `${d.title} overnight`, d.lead2, ago(0))], { preferHttps: true, lang: 'en' });
-    const s1 = await run();
-    expect(s1).toMatchObject({ joined: 1, nearDup: 0, created: 0 });
-
-    const e = {
-      title: 'River floods cut off villages in the Andes valley',
-      lead: 'Swollen rivers washed away bridges and cut off remote villages in the Andes valley after days of heavy rain, emergency services said.',
-      lead2: 'Emergency services said remote villages in the Andes valley were cut off after heavy rain for days swelled rivers that washed away bridges.',
-    };
-    expect(cosine(v(e.title, e.lead), v(`${e.title} overnight`, e.lead2))).toBeGreaterThanOrEqual(0.82);
-    await storeItems(db, src['Wire A']!, [item('https://a.example/fire-andes-1', e.title, e.lead, ago(100))], { preferHttps: true, lang: 'en' });
-    await run();
-    await storeItems(db, src['Wire C']!, [item('https://c.example/fire-andes-2', `${e.title} overnight`, e.lead2, ago(0))], { preferHttps: true, lang: 'en' });
-    const s2 = await run();
-    expect(s2).toMatchObject({ created: 1, joined: 0 });
-
-    const fires = await db.query(`SELECT title, article_count, first_seen, last_seen FROM events WHERE title LIKE 'Wildfire%' OR title LIKE 'River floods%' ORDER BY id`);
-    expect(fires.rows.map((r) => r.article_count)).toEqual([2, 1, 1]);
-    expect(fires.rows[0].last_seen.getTime() - fires.rows[0].first_seen.getTime()).toBeGreaterThan(39 * H);
-  });
-
-  it('runs triage jobs through the budget gate, holding them when the ceiling is reached', async () => {
-    const seen: TriageEvent[] = [];
-    const warns: string[] = [];
-    const spy = { ...log, warn: (m: string, f?: Record<string, unknown>) => { warns.push(m); log.warn(m, f); } };
-    const runner = new JobRunner(db, { budget: new BudgetGate(db, 9000), log: spy, baseBackoffMs: 1000 });
-    for (const h of triageHandlers(db, { triageEvent: async (e) => void seen.push(e) })) runner.register(h);
-
-    await db.query(`DELETE FROM jobs WHERE kind = 'geocode'`); // not an AI job: never held
-    await recordNeurons(db, 6000);
-    await db.query(`INSERT INTO ai_usage (day, account_neurons) VALUES ((now() AT TIME ZONE 'UTC')::date, 3000)
-                    ON CONFLICT (day) DO UPDATE SET account_neurons = 3000`);
-    const ready = (await db.query(`SELECT count(*)::int AS n FROM jobs WHERE run_after <= now()`)).rows[0].n;
-    expect(ready).toBeGreaterThan(0);
-    expect(await runner.runOnce()).toBe('deferred');
-    expect(seen).toHaveLength(0);
-    const held = await db.query(`SELECT run_after, attempts, locked_at FROM jobs`);
-    const midnight = new Date();
-    midnight.setUTCHours(24, 0, 0, 0);
-    for (const j of held.rows) {
-      expect(j.run_after.getTime()).toBe(midnight.getTime());
-      expect(j.attempts).toBe(0);
-      expect(j.locked_at).toBeNull();
-    }
-    expect(await runner.runOnce()).toBe('deferred');
-    // New jobs arriving while closed are held too, but the warning is not repeated.
-    await enqueue(db, 'triage', { event_id: 1, n: 99 }, 'late:1');
-    expect(await runner.runOnce()).toBe('deferred');
-    expect((await db.query(`SELECT run_after FROM jobs WHERE dedupe_key = 'late:1'`)).rows[0].run_after.getTime()).toBe(midnight.getTime());
-    expect(warns.filter((m) => m.startsWith('ai budget reached'))).toHaveLength(1);
-    await db.query(`DELETE FROM jobs WHERE dedupe_key = 'late:1'`);
-
-    // Next UTC day: budget resets.
-    await db.query(`UPDATE ai_usage SET mapr_neurons = 0, account_neurons = 0`);
-    await db.query(`UPDATE jobs SET run_after = now()`);
-    let n = 0;
-    while ((await runner.runOnce()) === 'done') n++;
-    expect(n).toBe(ready);
-    expect((await db.query('SELECT count(*)::int AS n FROM jobs')).rows[0].n).toBe(0);
-    const quake = seen.find((e) => e.title === QUAKE.title && e.milestone === 3)!;
-    expect(quake.sources.map((s) => s.source).sort()).toEqual(['Wire A (renamed)', 'Wire B', 'Wire C']);
-
-    // A job that waited past the 48h window finishes without a model call.
-    const old = (await db.query(`SELECT id FROM events WHERE first_seen < now() - interval '48 hours' LIMIT 1`)).rows[0];
-    await enqueue(db, 'triage', { event_id: old.id, n: 1 }, `old:${old.id}`);
-    const before = seen.length;
-    expect(await runner.runOnce()).toBe('done');
-    expect(seen).toHaveLength(before);
-  });
-
-  it('claims the newest job first and clears queued triage for aged-out events', async () => {
-    const order: number[] = [];
-    const runner = new JobRunner(db, { budget: new BudgetGate(db, 1e12), log });
-    runner.register({ kind: 'probe', ai: false, run: async (j) => void order.push((j.payload as { n: number }).n) });
-    for (const n of [1, 2, 3]) await enqueue(db, 'probe', { n }, `probe:${n}`);
-    await enqueue(db, 'probe', { n: 0 }, 'probe:0', undefined, 2);
-    while ((await runner.runOnce()) === 'done');
-    expect(order).toEqual([0, 3, 2, 1]);
-
-    // Paced gate: AI jobs wait while the day's allowance is used up, nothing is rescheduled.
-    const paced = new JobRunner(db, { budget: new BudgetGate(db, 9000, -86_400_000), log });
-    let ran = 0;
-    paced.register({ kind: 'paced-ai', ai: true, run: async () => void ran++ });
-    await enqueue(db, 'paced-ai', {}, 'paced:1');
-    expect(await paced.runOnce()).toBe('deferred');
-    expect(ran).toBe(0);
-    const pj = (await db.query(`SELECT run_after <= now() AS ready, attempts FROM jobs WHERE dedupe_key = 'paced:1'`)).rows[0];
-    expect(pj).toEqual({ ready: true, attempts: 0 });
-    await db.query(`DELETE FROM jobs WHERE dedupe_key = 'paced:1'`);
-
-    const old = (await db.query(`SELECT id FROM events WHERE first_seen < now() - interval '48 hours' LIMIT 1`)).rows[0];
-    const fresh = (await db.query(`SELECT id FROM events WHERE first_seen > now() - interval '48 hours' LIMIT 1`)).rows[0];
-    await enqueue(db, 'triage', { event_id: old.id, n: 1 }, `aged:${old.id}`);
-    await enqueue(db, 're-triage', { event_id: -1, n: 3 }, 'aged:gone');
-    await enqueue(db, 'triage', { event_id: fresh.id, n: 1 }, `aged:${fresh.id}`);
-    expect(await dropAgedTriageJobs(db, 48)).toBe(2);
-    const left = await db.query(`SELECT dedupe_key FROM jobs WHERE dedupe_key LIKE 'aged:%'`);
-    expect(left.rows.map((r) => r.dedupe_key)).toEqual([`aged:${fresh.id}`]);
-    await db.query(`DELETE FROM jobs WHERE dedupe_key LIKE 'aged:%'`);
-  });
-
-  it('retries failing jobs with backoff and stops after 8 attempts; SKIP LOCKED never double-runs', async () => {
-    let calls = 0;
-    const runner = new JobRunner(db, { budget: new BudgetGate(db, 9000), log, baseBackoffMs: 1000 });
-    runner.register({ kind: 'flaky', ai: false, run: async () => { calls++; throw new Error('boom'); } });
-    await enqueue(db, 'flaky', {}, 'flaky:1');
-    expect(await enqueue(db, 'flaky', {}, 'flaky:1')).toBeNull();
-
-    expect(await runner.runOnce()).toBe('retry');
-    const j = (await db.query(`SELECT attempts, last_error, run_after - now() AS wait FROM jobs WHERE kind = 'flaky'`)).rows[0];
-    expect(j.attempts).toBe(1);
-    expect(j.last_error).toBe('boom');
-    expect(await runner.runOnce()).toBe('idle'); // backing off
-    for (let i = 2; i <= 8; i++) {
-      await db.query(`UPDATE jobs SET run_after = now() WHERE kind = 'flaky'`);
-      expect(await runner.runOnce()).toBe(i === 8 ? 'dead' : 'retry');
-    }
-    await db.query(`UPDATE jobs SET run_after = now() WHERE kind = 'flaky'`);
-    expect(await runner.runOnce()).toBe('idle');
-    expect(calls).toBe(8);
-
-    let slow = 0;
-    const r2 = new JobRunner(db, { budget: new BudgetGate(db, 9000), log });
-    r2.register({ kind: 'slow', ai: false, run: async () => { slow++; await new Promise((r) => setTimeout(r, 300)); } });
-    await enqueue(db, 'slow', {}, 'slow:1');
-    const outcomes = await Promise.all([r2.runOnce(), r2.runOnce(), r2.runOnce()]);
-    expect(outcomes.filter((o) => o === 'done')).toHaveLength(1);
-    expect(slow).toBe(1);
-  });
-
-  it('polls a feed: inserts, 304, failure counting and auto-skip', async () => {
+  it('polls at the pace of the feed: new items, 304, refused headers, failures', async () => {
     const agent = new MockAgent();
     agent.disableNetConnect();
-    const pcfg: PollConfig = { concurrency: 4, timeoutMs: 2000, maxBodyBytes: 1_000_000, maxRedirects: 3, userAgent: 't', failSkipThreshold: 12, reprobeHours: 24 };
-    const deps = { db, cfg: pcfg, log, fetchOverrides: { dispatcher: agent, resolver: async () => ['93.184.216.34'] } };
-    const rss = `<?xml version="1.0"?><rss version="2.0"><channel><title>D</title>
-      <item><title>Port strike halts container traffic</title><link>http://d.example/port-strike?utm_source=x</link>
+    const deps: PollDeps = {
+      db,
+      log,
+      cfg: { concurrency: 4, timeoutMs: 2000, maxBodyBytes: 1_000_000, maxRedirects: 3, userAgent: 't' },
+      fetchOverrides: { dispatcher: agent, resolver: async () => ['93.184.216.34'] },
+    };
+    await db.query(`UPDATE sources SET enabled = (name = 'Wire B')`);
+    const rss = `<?xml version="1.0"?><rss version="2.0"><channel><title>B</title>
+      <item><title>Port strike halts container traffic</title><link>http://b.example/port-strike?utm_source=x</link>
       <pubDate>${new Date().toUTCString()}</pubDate><description>Dock workers walked out.</description></item></channel></rss>`;
-    const o = agent.get('https://d.example');
-    o.intercept({ path: '/rss' }).reply(200, rss, { headers: { etag: '"v1"', 'content-type': 'application/rss+xml' } });
-    o.intercept({ path: '/rss', headers: { 'if-none-match': '"v1"' } }).reply(304, '');
-    o.intercept({ path: '/rss' }).reply(500, 'down').times(12);
+    const o = agent.get('https://b.example');
+    const due = () => db.query(`UPDATE source_polls SET next_poll_at = now()`);
+    const state = async () =>
+      (await db.query(`SELECT fail_count, last_error, etag, plain_headers, interval_min, round(extract(epoch FROM next_poll_at - now()) / 60)::int AS next_min
+                       FROM sources JOIN source_polls ON source_id = id WHERE name = 'Wire B'`)).rows[0];
 
-    const source = async () => (await dueSources(db, pcfg)).find((s) => s.url === 'https://d.example/rss');
-    expect(await pollSource(deps, (await source())!)).toEqual({ outcome: 'ok', inserted: 1 });
-    const art = await db.query(`SELECT url FROM articles WHERE url LIKE '%port-strike%'`);
-    expect(art.rows[0].url).toBe('https://d.example/port-strike'); // https: the feed was served over https
-    expect(await pollSource(deps, (await source())!)).toEqual({ outcome: 'not-modified', inserted: 0 });
-    for (let i = 0; i < 12; i++) expect((await pollSource(deps, (await source())!)).outcome).toBe('failed');
-    const s = await db.query(`SELECT fail_count, last_error, etag, last_ok_at FROM sources WHERE url = 'https://d.example/rss'`);
-    expect(s.rows[0]).toMatchObject({ fail_count: 12, last_error: 'FetchError: HTTP 500', etag: '"v1"' });
-    expect(await source()).toBeUndefined(); // auto-skipped
-    await db.query(`UPDATE source_polls SET last_attempt_at = now() - interval '25 hours'`);
-    expect(await source()).toBeDefined(); // daily re-probe
+    // Refuses our headers, accepts plain ones.
+    o.intercept({ path: '/rss', headers: { 'user-agent': 't' } }).reply(403, '');
+    o.intercept({ path: '/rss', headers: { accept: '*/*' } }).reply(200, rss, { headers: { etag: '"v1"', 'content-type': 'application/rss+xml' } });
+    expect(await pollDue(deps)).toEqual({ polled: 1, failed: 0, newArticles: 1 });
+    expect(await state()).toMatchObject({ fail_count: 0, etag: '"v1"', plain_headers: true, interval_min: 30, next_min: 30 });
+    expect((await db.query(`SELECT url FROM articles WHERE url LIKE '%port-strike%'`)).rows).toEqual([{ url: 'https://b.example/port-strike' }]);
+    expect(await pollDue(deps)).toMatchObject({ polled: 0 }); // not due yet
+
+    await due();
+    o.intercept({ path: '/rss', headers: { 'if-none-match': '"v1"', accept: '*/*' } }).reply(304, '');
+    expect(await pollDue(deps)).toEqual({ polled: 1, failed: 0, newArticles: 0 });
+    expect(await state()).toMatchObject({ etag: '"v1"', interval_min: 37.5 });
+
+    for (const next of [30, 60, 120, 240]) {
+      await due();
+      o.intercept({ path: '/rss' }).reply(500, 'down');
+      expect(await pollDue(deps)).toMatchObject({ failed: 1 });
+      expect((await state()).next_min).toBe(next);
+    }
+    expect(await state()).toMatchObject({ fail_count: 4, last_error: 'FetchError: HTTP 500', etag: '"v1"', interval_min: 37.5 });
+
+    await due();
+    o.intercept({ path: '/rss' }).reply(200, rss, { headers: { etag: '"v2"' } });
+    expect(await pollDue(deps)).toMatchObject({ failed: 0, newArticles: 0 }); // same body, nothing new
+    expect(await state()).toMatchObject({ fail_count: 0, last_error: null });
     await agent.close();
   });
 
-  it('serves /healthz and /v1/events with bearer auth', async () => {
-    const state = { startedAt: new Date(), lastPoll: null, pollRunning: false };
-    const server = createApiServer({ db, state, apiToken: 'secret-token', failSkipThreshold: 12, log });
-    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    try {
-      const h = await fetch(`${base}/healthz`);
-      expect(h.status).toBe(200);
-      const hb = (await h.json()) as Json;
-      expect(hb).toMatchObject({ ok: true, db: 'ok', sources: { enabled: 4, failing: 1, skipped: 1 } });
-      expect(hb.queue.depth).toBeGreaterThanOrEqual(0);
-
-      expect((await fetch(`${base}/v1/events`)).status).toBe(401);
-      expect((await fetch(`${base}/v1/events`, { headers: { authorization: 'Bearer wrong' } })).status).toBe(401);
-      const r = await fetch(`${base}/v1/events?since=${encodeURIComponent(ago(1).toISOString())}&limit=2`, {
-        headers: { authorization: 'Bearer secret-token' },
-      });
-      expect(r.status).toBe(200);
-      const body = (await r.json()) as Json;
-      expect(body.count).toBe(2);
-      expect(body.events[0].sources.length).toBeGreaterThan(0);
-      expect(body.events[0]).not.toHaveProperty('centroid');
-      const all = (await (await fetch(`${base}/v1/events?limit=100`, { headers: { authorization: 'Bearer secret-token' } })).json()) as Json;
-      const quake = all.events.find((e: { title: string }) => e.title === QUAKE.title);
-      expect(quake.sources).toHaveLength(3);
-      expect((await fetch(`${base}/v1/events?since=nope`, { headers: { authorization: 'Bearer secret-token' } })).status).toBe(400);
-      expect((await fetch(`${base}/v1/events?after=nope`, { headers: { authorization: 'Bearer secret-token' } })).status).toBe(400);
-
-      // Paging one at a time returns every event exactly once, even when changes share a timestamp.
-      await db.query('UPDATE event_activity SET updated_at = $1', [ago(0.5)]);
-      const seen: number[] = [];
-      let url = `${base}/v1/events?limit=1`;
-      for (let i = 0; i < 50; i++) {
-        const page = (await (await fetch(url, { headers: { authorization: 'Bearer secret-token' } })).json()) as Json;
-        seen.push(...page.events.map((e: { id: number }) => e.id));
-        if (!page.more) break;
-        url = `${base}/v1/events?limit=1&after=${encodeURIComponent(page.next)}`;
-      }
-      expect(seen.length).toBe(all.count);
-      expect(new Set(seen).size).toBe(seen.length);
-
-      // Postgres keeps microseconds: the cursor after the last change must not return it again.
-      await db.query(`UPDATE event_activity SET updated_at = now() - interval '1 minute' + make_interval(secs => event_id * 0.000137)`);
-      let next = '';
-      for (let i = 0, more = true; more && i < 50; i++) {
-        const page = (await (await fetch(next ? `${base}/v1/events?limit=10&after=${encodeURIComponent(next)}` : `${base}/v1/events?limit=10`, { headers: { authorization: 'Bearer secret-token' } })).json()) as Json;
-        next = page.next;
-        more = page.more;
-      }
-      expect(next).toMatch(/\.\d{6}Z~\d+$/);
-      const tail = (await (await fetch(`${base}/v1/events?after=${encodeURIComponent(next)}`, { headers: { authorization: 'Bearer secret-token' } })).json()) as Json;
-      expect(tail.count).toBe(0);
-    } finally {
-      await new Promise((r) => server.close(r));
+  it('keeps visible events 30 days, irrelevant ones 14, unjudged ones 4, pinned ones for good', async () => {
+    await run();
+    await db.query('DELETE FROM events');
+    expect((await db.query('SELECT count(*)::int AS n FROM articles WHERE event_id IS NOT NULL')).rows[0].n).toBe(0); // they go with their event
+    const cases: Array<[string, boolean | null, number, boolean]> = [
+      ['visible 29d', true, 29, false], ['visible 31d', true, 31, false], ['pinned 31d', true, 31, true],
+      ['irrelevant 13d', false, 13, false], ['irrelevant 15d', false, 15, false], ['unjudged 3d', null, 3, false], ['unjudged 5d', null, 5, false],
+    ];
+    for (const [title, relevant, days, pinned] of cases) {
+      await db.query(`INSERT INTO events (title, relevant, first_seen, last_seen, pinned) VALUES ($1, $2, now() - make_interval(days => $3), now() - make_interval(days => $3), $4)`, [title, relevant, days, pinned]);
     }
+    await db.query(`INSERT INTO articles (source_id, outlet, url, title, fetched_at) VALUES ($1, 'Wire A', 'https://a.example/8d', 'x', now() - interval '8 days')`, [src['Wire A']!.id]);
+    await db.query('SELECT mapr_retention()');
+    expect((await db.query('SELECT title FROM events ORDER BY id')).rows.map((r) => r.title)).toEqual(['visible 29d', 'pinned 31d', 'irrelevant 13d', 'unjudged 3d']);
+    expect((await db.query(`SELECT count(*)::int AS n FROM articles WHERE url = 'https://a.example/8d'`)).rows[0].n).toBe(0);
   });
 
-  it('runs mapr_retention()', async () => {
-    await db.query(`UPDATE articles SET fetched_at = now() - interval '8 days' WHERE url = 'https://a.example/budget'`);
-    await db.query('SELECT mapr_retention()');
-    expect((await db.query(`SELECT count(*)::int AS n FROM articles WHERE url = 'https://a.example/budget'`)).rows[0].n).toBe(0);
-    // The event and its citation outlive the article.
-    expect((await db.query(`SELECT count(*)::int AS n FROM event_sources WHERE url = 'https://a.example/budget'`)).rows[0].n).toBe(1);
-  });
-
-  it('keeps events 30 days unless pinned', async () => {
-    const ids = (await db.query<{ id: string }>('SELECT id FROM events ORDER BY id LIMIT 3')).rows.map((r) => r.id);
-    expect(ids).toHaveLength(3);
-    const [old, pinned, recent] = ids;
-    await db.query(`UPDATE events SET last_seen = now() - interval '31 days' WHERE id = ANY($1)`, [[old, pinned]]);
-    await db.query(`UPDATE events SET pinned = true WHERE id = $1`, [pinned]);
-    await db.query(`UPDATE events SET last_seen = now() - interval '29 days' WHERE id = $1`, [recent]);
-    await db.query('SELECT mapr_retention()');
-    const left = (await db.query<{ id: string }>('SELECT id FROM events WHERE id = ANY($1)', [ids])).rows.map((r) => r.id);
-    expect(left.sort()).toEqual([pinned, recent].sort());
-    expect((await db.query('SELECT count(*)::int AS n FROM event_sources WHERE event_id = $1', [old])).rows[0].n).toBe(0);
+  // Last: it switches the other tests' feeds off.
+  it('makes the sources match the file, and keeps a feed that left it for as long as reports need it', async () => {
+    await db.query(`UPDATE sources SET fail_count = 2 WHERE name = 'Wire A'`);
+    await db.query(`INSERT INTO sources (name, url, kind) VALUES ('Never used', 'https://n.example/rss', 'rss')`);
+    await storeItems(db, src['Wire B']!, [item('https://b.example/late', 'Late report', '')], OPTS);
+    const r = await seedSources(db, [
+      { name: 'Wire A (renamed)', url: 'https://a.example/rss', kind: 'rss', region: 'GLOBAL' },
+      { name: 'Wire E', url: 'https://e.example/rss', kind: 'rss', region: 'GLOBAL' },
+    ]);
+    expect(r).toMatchObject({ inserted: 1, updated: 1 });
+    const rows = (await db.query('SELECT name, enabled, fail_count FROM sources')).rows;
+    expect(rows).toContainEqual({ name: 'Wire A (renamed)', enabled: true, fail_count: 2 });
+    expect(rows).toContainEqual({ name: 'Wire E', enabled: true, fail_count: 0 });
+    expect(rows).toContainEqual({ name: 'Wire B', enabled: false, fail_count: 0 });
+    expect(rows.map((x) => x.name)).not.toContain('Never used');
   });
 });

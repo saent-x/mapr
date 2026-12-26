@@ -1,7 +1,7 @@
 """Names that NER tags as places but stand for a seat of power, not a spot on the map with that name.
 
 "White House" is not Casablanca (Arabic البيت الأبيض, Spanish Casa Blanca), and "the Kremlin" has no
-gazetteer entry. Each maps to (country, city) and resolves to that city.
+gazetteer entry. Also names whose famous bearer is not the biggest one. Each maps to (country, city) and resolves to that city.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ _LANDMARKS: dict[str, tuple[str, str | None]] = {
     "Élysée": ("FR", "Paris"), "Elysée": ("FR", "Paris"), "Elysee Palace": ("FR", "Paris"), "Matignon": ("FR", "Paris"),
     "Bundestag": ("DE", "Berlin"), "Kanzleramt": ("DE", "Berlin"), "Zhongnanhai": ("CN", "Beijing"),
     "中南海": ("CN", "Beijing"), "Knesset": ("IL", "Jerusalem"), "Blue House": ("KR", "Seoul"),
+    "Bethlehem": ("PS", "Bethlehem"),  # the one in Pennsylvania is bigger
     "Vatican": ("VA", None), "Holy See": ("VA", None),
 }  # fmt: skip
 

@@ -5,8 +5,8 @@ from fastapi.testclient import TestClient
 
 from mapr_embedder.geo.build import country_names, parse
 from mapr_embedder.geo.gazetteer import Gazetteer, write
-from mapr_embedder.geo.resolve import Entity, mentions_for, resolve
-from mapr_embedder.geo.service import GeoService
+from mapr_embedder.geo.resolve import Entity, from_hint, mentions_for, resolve
+from mapr_embedder.geo.service import GeoEvent, GeoService
 from mapr_embedder.geo.text import normalize, variants
 from mapr_embedder.server import create_app
 from tests.test_server import FakeEncoder, settings
@@ -46,6 +46,49 @@ ROWS = [
         10500000,
     ),
     ("4180439", "Atlanta", "Atlanta", "Atlanta GA,Atlante,Атланта", 33.75, -84.39, "P", "PPLA", "US", "", "GA", 498000),
+    (
+        "5332921",
+        "California",
+        "California",
+        "CA,Californie,Kalifornien",
+        37.25,
+        -119.75,
+        "A",
+        "ADM1",
+        "US",
+        "",
+        "CA",
+        39431263,
+    ),
+    (
+        "4350049",
+        "California",
+        "California",
+        "Kaliforniya,Kalifornija,Калифорния,Каліфорнія,加利福尼亚",
+        38.3,
+        -76.51,
+        "P",
+        "PPL",
+        "US",
+        "",
+        "MD",
+        11857,
+    ),
+    ("5128638", "New York", "New York", "NY,New York State", 43, -75.5, "A", "ADM1", "US", "", "NY", 19867248),
+    (
+        "5128581",
+        "New York City",
+        "New York City",
+        "New York,NYC,Nueva York",
+        40.71,
+        -74.01,
+        "P",
+        "PPL",
+        "US",
+        "",
+        "NY",
+        8804190,
+    ),
     (
         "6252001",
         "United States",
@@ -127,7 +170,36 @@ ROWS = [
     ("1668284", "Taiwan", "Taiwan", "台灣,臺灣,中華民國", 24, 121, "A", "PCLI", "TW", "", "00", 23500000),
     ("1850147", "Tokyo", "Tokyo", "東京,东京", 35.69, 139.69, "P", "PPLC", "JP", "", "40", 8336599),
     ("123", "Tinyville", "Tinyville", "Tiny Town", 10, 10, "P", "PPL", "FR", "", "11", 300),
+    ("1814991", "China", "China", "Chine,Kina,中国", 35, 105, "A", "PCLI", "CN", "", "00", 1400000000),
+    ("1864750", "China", "China", "知名町", 27.33, 128.57, "P", "PPL", "JP", "", "24", 5976),
+    ("1861060", "Japan", "Japan", "Japon,日本", 35.69, 139.75, "A", "PCLI", "JP", "", "00", 126000000),
+    ("6254930", "Palestine", "Palestine", "Palestina", 31.92, 35.2, "A", "PCLD", "PS", "", "00", 4500000),
+    (
+        "281129",
+        "Gaza Strip",
+        "Gaza Strip",
+        "Franja de Gaza,Gazastreifen",
+        31.42,
+        34.33,
+        "A",
+        "ADM1",
+        "PS",
+        "",
+        "GZ",
+        2047969,
+    ),
+    ("281133", "Gaza", "Gaza", "Gazze,غزة", 31.5, 34.47, "P", "PPLA", "PS", "", "GZ", 410000),
+    ("285066", "West Bank", "West Bank", "Cisjordania", 31.67, 35.25, "A", "ADM1", "PS", "", "WE", 2949246),
+    ("798544", "Poland", "Poland", "Polen,Pole,Polska", 52, 20, "A", "PCLI", "PL", "", "00", 36000000),
+    ("5180225", "Bethlehem", "Bethlehem", "Betlehem PA", 40.63, -75.37, "P", "PPL", "US", "", "PA", 74892),
+    ("284315", "Bethlehem", "Bethlehem", "Belén,Betlemme", 31.7, 35.2, "P", "PPLA2", "PS", "", "WE", 29019),
     ("124", "Smalltown", "Smalltown", "Petite Ville,Kleinstadt", 11, 11, "P", "PPL", "FR", "", "11", 8000),
+    ("3903320", "Bolivia", "Bolivia", "", -17, -65, "A", "PCLI", "BO", "", "00", 11353142),
+    ("3903464", "Sorata", "Sorata", "Surat'a", -15.77, -68.65, "P", "PPL", "BO", "", "04", 2190),
+    ("281102", "An Nuşayrāt", "An Nusayrat", "Nuseirat,Nusayrat", 31.45, 34.39, "P", "PPL", "PS", "", "GZ", 36123),
+    ("4331987", "Louisiana", "Louisiana", "", 31, -92, "A", "ADM1", "US", "", "LA", 4515939),
+    ("4329283", "Jefferson Parish", "Jefferson Parish", "", 29.68, -90.1, "A", "ADM2", "US", "", "LA", 432552),
+    ("4392388", "Jefferson City", "Jefferson City", "Jefferson", 38.58, -92.17, "P", "PPLA", "US", "", "MO", 42595),
 ]
 
 
@@ -206,6 +278,59 @@ def test_city_inside_named_country(gaz):
     assert (r.lat, r.lon) == (49.98, 36.25)
 
 
+def test_country_beats_a_namesake_town_abroad(gaz):
+    r = go(gaz, [("Japan", "LOC", 3), ("China", "LOC", 3)], sources=["JP"])
+    assert {p.cc for m in mentions_for(gaz, [(Entity("China", "LOC", 0.99), 3)]) for p in m.candidates} == {"CN"}
+    assert r.precision == "country"
+
+
+def test_gaza_and_west_bank_are_two_places(gaz):
+    assert go(gaz, [("Gaza", "LOC", 3)]).lat == pytest.approx(31.5, abs=0.1)
+    assert go(gaz, [("Gaza Strip", "LOC", 3)]).lat == pytest.approx(31.42, abs=0.1)
+    assert go(gaz, [("West Bank", "LOC", 3)]).place == "West Bank"
+
+
+def test_names_that_mislead(gaz):
+    assert go(gaz, [("North Pole", "LOC", 3)]).country is None  # not Poland
+    assert go(gaz, [("Bethlehem", "LOC", 3)]).country == "PS"
+
+
+def test_hint_places_the_event_without_ner(gaz):
+    assert (from_hint(gaz, "Kharkiv", "Ukraine").place, from_hint(gaz, "Kharkiv", "Ukraine").precision) == (
+        "Kharkiv",
+        "city",
+    )
+    assert from_hint(gaz, "Atlanta, Georgia", "United States").place == "Atlanta"
+    assert from_hint(gaz, "Paris", "USA").country == "US"  # the country decides between namesakes
+    assert from_hint(gaz, "Some village", "Ukraine").precision == "country"
+    assert from_hint(gaz, "Red Sea", None).precision == "water"
+    assert from_hint(gaz, "Kharkhiv", "Ukraine").lat == from_hint(gaz, "Kharkiv", "Ukraine").lat  # close enough
+    assert from_hint(gaz, None, "Gaza Strip").place == "Gaza Strip"
+    assert from_hint(gaz, "Gaza Strip", "Israel").country == "PS"
+    assert from_hint(gaz, "Taiwan", "China").country == "TW"  # a place with a country code of its own
+    assert from_hint(gaz, None, "France").lat == 46
+    assert from_hint(gaz, "Paris", None) is None  # not enough to go on: read the texts
+    assert from_hint(gaz, None, None) is None
+
+    ner = FakeNer({"Paris talks": [("Paris", "LOC")]})
+    out = GeoService(ner, gaz).geocode(
+        [GeoEvent([("Missiles", 3.0)], [], ("Kharkiv", "Ukraine")), GeoEvent([("Paris talks", 3.0)], [], (None, None))]
+    )
+    assert [r["place"] for r in out] == ["Kharkiv", "Paris"]
+    assert ner.calls == [["Paris talks"]]
+
+
+def test_small_places_need_their_country(gaz):
+    assert go(gaz, [("Sorata", "LOC", 3)]).country is None  # too many places share small towns' names
+    assert (from_hint(gaz, "Sorata", "Bolivia").lat, from_hint(gaz, "Sorata", "Bolivia").precision) == (-15.77, "city")
+    assert from_hint(gaz, "Nuseirat refugee camp", "Gaza").lat == 31.45
+    parish = from_hint(gaz, "Jefferson Parish", "United States")
+    assert (parish.lat, parish.precision) == (29.68, "region")
+    assert from_hint(gaz, "Jefferson", "United States").lat == 38.58
+    assert from_hint(gaz, "Jefferson, Louisiana", "United States").lat == 29.68  # the state decides
+    assert from_hint(gaz, "Some street", "Gaza Strip").place == "Gaza Strip"
+
+
 def test_country_only_uses_country_point(gaz):
     r = go(gaz, [("Ukraine's", "LOC", 3)])
     assert (r.place, r.country, r.precision, r.lat) == ("Ukraine", "UA", "country", 49)
@@ -221,6 +346,13 @@ def test_ambiguous_name_follows_context(gaz):
     assert go(gaz, [("Georgia", "LOC", 3)]).country == "GE"
     r = go(gaz, [("Georgia", "LOC", 3), ("Atlanta", "LOC", 1)])
     assert (r.country, r.place) == ("US", "Atlanta")
+
+
+def test_state_beats_its_small_namesakes_but_not_its_big_city(gaz):
+    r = go(gaz, [("California", "LOC", 3)], sources=["US"])
+    assert (r.precision, r.lat) == ("admin1", 37.25)
+    assert from_hint(gaz, "California", "United States").lat == 37.25
+    assert go(gaz, [("New York", "LOC", 3)]).place == "New York City"
 
 
 def test_big_city_beats_namesake_even_from_local_outlet(gaz):
@@ -280,7 +412,9 @@ class FakeNer:
 def test_service_splits_entities_per_event(gaz):
     ner = FakeNer({"Strike on Kharkiv": [("Kharkiv", "LOC")], "Paris talks": [("Paris", "LOC")]})
     svc = GeoService(ner, gaz)
-    out = svc.geocode([([("Strike on Kharkiv", 3.0), ("nothing here", 1.0)], []), ([("Paris talks", 3.0)], ["FR"])])
+    out = svc.geocode(
+        [GeoEvent([("Strike on Kharkiv", 3.0), ("nothing here", 1.0)], []), GeoEvent([("Paris talks", 3.0)], ["FR"])]
+    )
     assert [r["place"] for r in out] == ["Kharkiv", "Paris"]
     assert len(ner.calls) == 1 and len(ner.calls[0]) == 3
 
@@ -298,7 +432,11 @@ def test_geocode_endpoint(gaz, tmp_path):
             "/geocode",
             json={
                 "events": [
-                    {"texts": [{"text": "Strike on Kharkiv", "weight": 3}], "source_countries": ["ua", "GLOBAL"]}
+                    {
+                        "texts": [{"text": "Strike on Kharkiv", "weight": 3}],
+                        "source_countries": ["ua", "GLOBAL"],
+                        "hint": None,
+                    }
                 ]
             },
         )
@@ -329,7 +467,7 @@ def test_gazetteer_file_is_gzip_tsv(tmp_path):
     write(p, parse(dump_lines(ROWS[:1]), {}))
     with gzip.open(p, "rt") as f:
         line = f.readline().rstrip("\n").split("\t")
-    assert line[:3] == ["country", "UA", "00"] and "ukraina" in line[8].split("|")
+    assert line[:3] == ["country", "UA", "00"] and line[8] == "4" and "ukraina" in line[9].split("|")
 
 
 def test_build_cli_refuses_a_tiny_dump(tmp_path):
@@ -402,11 +540,11 @@ def test_arabic_clitic_before_article():
 
 def test_landmarks_found_without_ner(gaz):
     svc = GeoService(FakeNer({}), gaz)
-    [r] = svc.geocode([([("ترامب يتحدث من البيت الأبيض", 3.0)], [])])
+    [r] = svc.geocode([GeoEvent([("ترامب يتحدث من البيت الأبيض", 3.0)], [])])
     assert (r["country"], r["place"]) == ("US", "Washington, D.C.")
-    [r] = svc.geocode([([("克里姆林宫回应", 3.0)], [])])
+    [r] = svc.geocode([GeoEvent([("克里姆林宫回应", 3.0)], [])])
     assert r["place"] == "Moscow"
-    [r] = svc.geocode([([("Statement from the White House on tariffs", 3.0)], [])])
+    [r] = svc.geocode([GeoEvent([("Statement from the White House on tariffs", 3.0)], [])])
     assert r["country"] == "US"
 
 
