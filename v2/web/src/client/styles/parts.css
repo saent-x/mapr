@@ -347,7 +347,7 @@
   display: flex;
   align-items: center;
   color: var(--signal);
-  font: 500 11px/18px var(--mono);
+  font: 500 11px/18px var(--sans);
 }
 .is-high > .m-event__mark {
   color: var(--high);
@@ -522,7 +522,7 @@
   color: var(--signal);
   background: var(--signal-soft);
   border-radius: var(--radius-1);
-  font: 500 10px/14px var(--mono);
+  font: 500 10px/14px var(--sans);
   text-decoration: none;
   vertical-align: 2px;
 }
@@ -794,7 +794,7 @@ a.m-report:hover strong {
 }
 .m-timeline h2 time {
   color: var(--signal);
-  font: 500 12px/18px var(--mono);
+  font: 500 12px/18px var(--sans);
 }
 .m-chart {
   width: 100%;
@@ -806,7 +806,7 @@ a.m-report:hover strong {
 }
 .m-chart text {
   fill: var(--ink-2);
-  font: 400 10px var(--mono);
+  font: 400 10px var(--sans);
 }
 .m-chart .now {
   fill: var(--signal);
@@ -1002,7 +1002,7 @@ a.m-report:hover strong {
   border-radius: var(--radius-1);
   background: var(--ink);
   color: var(--on-ink);
-  font: 500 11px/1 var(--mono);
+  font: 500 11px/1 var(--sans);
 }
 .m-menu {
   position: absolute;

@@ -75,9 +75,11 @@ button:disabled {
   cursor: default;
 }
 time,
-kbd,
-code {
+kbd {
   font: var(--type-data);
+}
+code {
+  font: 400 11px/16px var(--mono);
 }
 :focus-visible {
   outline: 2px solid var(--signal);

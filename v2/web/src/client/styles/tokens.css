@@ -50,8 +50,8 @@
   --type-body: 400 14px/21px var(--sans);
   --type-row: 500 13px/18px var(--sans);
   --type-small: 500 12px/16px var(--sans);
-  --type-data: 400 11px/16px var(--mono);
-  --type-figure: 500 16px/20px var(--mono);
+  --type-data: 400 12px/16px var(--sans);
+  --type-figure: 600 16px/20px var(--sans);
 
   --tick: 120ms cubic-bezier(0.2, 0, 0, 1);
   --move: 240ms cubic-bezier(0.2, 0, 0, 1);
