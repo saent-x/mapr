@@ -6,7 +6,7 @@ import { download, fileName, toCsv, toGeoJson } from '../export';
 import { num } from '../format';
 import { byCountry, without, type Part, type Query } from '../query';
 import { go } from '../router';
-import { answer, ask, count, filtered, numbered, pastLoading, query, ranked, searching, selectedId, shown } from '../state';
+import { answer, ask, count, filtered, numbered, pastLoading, query, ranked, searchAgain, searchFailed, searching, selectedId, shown } from '../state';
 import { CitedText, EventRow, Menu } from './bits';
 import { clearFilters } from './Feed';
 import { Icon, IconButton } from './icons';
@@ -33,6 +33,7 @@ export function AnswerPanel() {
   const extra = more.value.q === q.text ? more.value.n : 0;
   const rest = ranked.value.filter((e) => !nums.has(e.id));
   const busy = searching.value || pastLoading.value;
+  const failed = searchFailed.value === q.text;
 
   const report = async () => {
     const id = await makeReport(q, ranked.value, a?.state === 'done' && a.id ? { id: a.id, text: a.text, events: a.events } : null);
@@ -68,10 +69,22 @@ export function AnswerPanel() {
         </div>
       )}
       <p class="m-tally" role="status">
-        <span><b>{count(hits.length)}</b> {hits.length === 1 ? 'event' : 'events'}</span>
-        <span><b>{num(rows.length)}</b> {rows.length === 1 ? 'country' : 'countries'}</span>
-        <span class={high ? 'is-high' : ''}><b>{count(high)}</b> high</span>
+        {hits.length > 0 && (
+          <>
+            <span><b>{count(hits.length)}</b> {hits.length === 1 ? 'event' : 'events'}</span>
+            <span><b>{num(rows.length)}</b> {rows.length === 1 ? 'country' : 'countries'}</span>
+            <span class={high ? 'is-high' : ''}><b>{count(high)}</b> high</span>
+          </>
+        )}
         {busy && <i class="m-busy" aria-label="Searching" />}
+        {failed && (
+          <span class="m-tally__failed">
+            The search did not answer.{' '}
+            <button type="button" class="m-link" onClick={searchAgain}>
+              Try again
+            </button>
+          </span>
+        )}
       </p>
       <Written q={q} nums={nums} />
       {rows.length > 1 && (
@@ -108,7 +121,8 @@ export function AnswerPanel() {
           )}
         </ol>
       ) : (
-        !busy && (
+        !busy &&
+        !failed && (
           <div class="m-empty">
             <p>No events match.</p>
             {(q.hours ?? 24) < 168 && (
