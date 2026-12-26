@@ -272,10 +272,25 @@ effect(() => {
 const partial = computed(() => windowHours.value > 24 && past.value?.truncated === true);
 export const count = (n: number) => `${num(n)}${partial.value && n ? '+' : ''}`;
 
+const attempt = signal(0);
+/** The question the search gave no answer to: what is listed for it may not be all there is. */
+export const searchFailed = signal<string | null>(null);
+export const searchAgain = () => void attempt.value++;
+
 // free words: ask the server's search too, which knows meaning and other languages
 effect(() => {
   const q = query.value;
+  attempt.value;
+  searchFailed.value = null;
   if (!q || !q.words.length) return;
+  if (!placesReady.value) {
+    // the city list can turn words into a place; until then a search would be made twice
+    searching.value = true;
+    void needPlaces();
+    return () => {
+      searching.value = false;
+    };
+  }
   const ctl = new AbortController();
   const p = new URLSearchParams({ q: q.text, limit: '60', hours: String(Math.max(24, windowHours.value)) });
   const only = targets(q);
@@ -286,7 +301,9 @@ effect(() => {
   api
     .get<SearchResponse>(`/api/search?${p}`, ctl.signal)
     .then((r) => (found.value = { q: q.text, events: r.events }))
-    .catch(() => {})
+    .catch(() => {
+      if (!ctl.signal.aborted) searchFailed.value = q.text;
+    })
     .finally(() => {
       if (!ctl.signal.aborted) searching.value = false;
     });

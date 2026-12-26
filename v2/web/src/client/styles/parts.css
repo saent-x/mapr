@@ -456,6 +456,13 @@
   color: var(--ink);
   font: var(--type-figure);
 }
+.m-tally:empty {
+  display: none;
+}
+.m-tally__failed {
+  flex-basis: 100%;
+  font: var(--type-body);
+}
 .m-countries {
   display: flex;
   flex-direction: column;
