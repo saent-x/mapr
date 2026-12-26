@@ -26,7 +26,6 @@ export function AnswerPanel() {
   if (!q) return null;
   const hits = shown.value;
   const rows = byCountry(hits);
-  const high = hits.filter((e) => (e.severity ?? 0) >= 3).length;
   const a = answer.value;
   const watch = watchFor(q.text);
   const nums = new Map(numbered.value.map((x) => [x.id, x.n]));
@@ -69,8 +68,6 @@ export function AnswerPanel() {
       )}
       <p class="m-tally" role="status">
         <span><b>{count(hits.length)}</b> {hits.length === 1 ? 'event' : 'events'}</span>
-        <span><b>{num(rows.length)}</b> {rows.length === 1 ? 'country' : 'countries'}</span>
-        <span class={high ? 'is-high' : ''}><b>{count(high)}</b> high</span>
         {busy && <i class="m-busy" aria-label="Searching" />}
       </p>
       <Written q={q} nums={nums} />

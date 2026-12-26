@@ -456,9 +456,6 @@
   color: var(--ink);
   font: var(--type-figure);
 }
-.m-tally .is-high b {
-  color: var(--high);
-}
 .m-countries {
   display: flex;
   flex-direction: column;
