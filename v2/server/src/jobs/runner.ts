@@ -122,7 +122,10 @@ export class JobRunner {
     }
   }
 
-  /** Loop until `signal` aborts. Resolves once the in-flight job (if any) has finished. */
+  /**
+   * Loop until `signal` aborts; resolves once the in-flight job (if any) has finished. Pauses after a
+   * failure: while a service is down, every queued job would otherwise fail within seconds.
+   */
   async run(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
       let outcome: RunOutcome;
@@ -132,7 +135,7 @@ export class JobRunner {
         this.o.log.error('job runner error', { err });
         outcome = 'idle';
       }
-      if (outcome === 'idle' || outcome === 'deferred') await sleep(this.o.pollMs ?? 5_000, signal);
+      if (outcome !== 'done') await sleep(this.o.pollMs ?? 5_000, signal);
     }
   }
 }

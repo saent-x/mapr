@@ -176,7 +176,7 @@ export async function searchEvents(db: Db, embedder: Embedder, p: SearchParams, 
     return r.rows.map(withId);
   }
 
-  const [vec] = await embedder.embed([p.q], signal);
+  const [vec] = await embedder.embed([p.q], signal, 'query');
   const words = keywords(p.q);
   const params: unknown[] = [...w.params];
   const v = `$${params.push(toVector(vec!))}::halfvec`;
@@ -194,8 +194,11 @@ export async function searchEvents(db: Db, embedder: Embedder, p: SearchParams, 
       ) ranked GROUP BY id)
     ${select(`1 - (e.centroid <=> ${v})`, 'fused JOIN events e ON e.id = fused.id', 'fused.rrf DESC, e.id DESC', params)}`;
   const rows = await withTx(db, async (tx) => {
-    // Keep walking the vector index until enough rows pass the filters.
-    await tx.query(`SET LOCAL hnsw.iterative_scan = strict_order; SET LOCAL hnsw.ef_search = ${CANDIDATES}`);
+    // Keep walking the vector index until enough rows pass the filters. ParadeDB 0.26.3 fails ("bitmap
+    // intersection stream claimed twice") on one search in ten over the last days while events change.
+    await tx.query(
+      `SET LOCAL hnsw.iterative_scan = strict_order; SET LOCAL hnsw.ef_search = ${CANDIDATES}; SET LOCAL paradedb.enable_bitmap_intersection = off`,
+    );
     return (await tx.query(sql, params)).rows;
   });
   return rows.map(withId);

@@ -2,9 +2,12 @@ import { sleep } from '../util/pool.js';
 
 export const EMBED_DIM = 1024;
 
+/** A query is what someone searches for: it goes before the documents that wait to be embedded. */
+export type EmbedKind = 'document' | 'query';
+
 export interface Embedder {
   /** One unit-length vector per input text, in order. */
-  embed(texts: string[], signal?: AbortSignal): Promise<number[][]>;
+  embed(texts: string[], signal?: AbortSignal, kind?: EmbedKind): Promise<number[][]>;
 }
 
 export class EmbedError extends Error {
@@ -39,7 +42,7 @@ export function normalize(v: number[]): number[] {
   return n > 0 ? v.map((x) => x / n) : v;
 }
 
-/** Client for the local embedder: POST {url}/embed {"texts": [...]} -> {"vectors": [[...]], "model": "..."}. */
+/** Client for the local embedder: POST {url}/embed {"texts": [...], "input_type": "query"} -> {"vectors": [[...]], "model": "..."}. */
 export class HttpEmbedder implements Embedder {
   private readonly endpoint: string;
   private readonly batchSize: number;
@@ -60,20 +63,20 @@ export class HttpEmbedder implements Embedder {
     this.fetchImpl = o.fetchImpl ?? fetch;
   }
 
-  async embed(texts: string[], signal?: AbortSignal): Promise<number[][]> {
+  async embed(texts: string[], signal?: AbortSignal, kind: EmbedKind = 'document'): Promise<number[][]> {
     const out: number[][] = [];
     for (let i = 0; i < texts.length; i += this.batchSize) {
-      out.push(...(await this.embedBatch(texts.slice(i, i + this.batchSize), signal)));
+      out.push(...(await this.embedBatch(texts.slice(i, i + this.batchSize), kind, signal)));
     }
     return out;
   }
 
-  private async embedBatch(texts: string[], signal?: AbortSignal): Promise<number[][]> {
+  private async embedBatch(texts: string[], kind: EmbedKind, signal?: AbortSignal): Promise<number[][]> {
     let lastErr: unknown;
     for (let attempt = 1; attempt <= this.attempts; attempt++) {
       if (signal?.aborted) throw new EmbedError('aborted', false);
       try {
-        return await this.once(texts, signal);
+        return await this.once(texts, kind, signal);
       } catch (err) {
         lastErr = err;
         if (err instanceof EmbedError && !err.retryable) throw err;
@@ -83,14 +86,14 @@ export class HttpEmbedder implements Embedder {
     throw lastErr instanceof Error ? lastErr : new EmbedError(String(lastErr), true);
   }
 
-  private async once(texts: string[], signal?: AbortSignal): Promise<number[][]> {
+  private async once(texts: string[], kind: EmbedKind, signal?: AbortSignal): Promise<number[][]> {
     const sig = signal ? AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]) : AbortSignal.timeout(this.timeoutMs);
     let res: Response;
     try {
       res = await this.fetchImpl(this.endpoint, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ texts }),
+        body: JSON.stringify({ texts, input_type: kind }),
         signal: sig,
       });
     } catch (err) {

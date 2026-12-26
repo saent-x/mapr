@@ -24,6 +24,14 @@ describe('HttpEmbedder', () => {
     expect(v[0]).toEqual([1, 0, 0, 0]);
     expect(e.model).toBe('fake');
   });
+  it('says when a text is a search, which the embedder puts first', async () => {
+    const kinds: string[] = [];
+    const fetchImpl = (async (_url, init) => (kinds.push(JSON.parse(String(init?.body)).input_type), ok()(['x']))) as typeof fetch;
+    const e = new HttpEmbedder({ url: 'http://emb', dim: 4, fetchImpl });
+    await e.embed(['x']);
+    await e.embed(['x'], undefined, 'query');
+    expect(kinds).toEqual(['document', 'query']);
+  });
   it('retries 5xx and network errors, then succeeds', async () => {
     const f = fakeFetch([
       () => new Response('busy', { status: 503 }),
