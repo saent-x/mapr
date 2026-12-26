@@ -24,6 +24,7 @@ SPECIFICITY = {"city": 3, "admin1": 2, "region": 2, "water": 1, "country": 1}
 CONTEXT_BONUS = 2.0
 NAME_BONUS = 1.0  # the mention is the place's own name, not one of its alternate names
 SOURCE_BONUS = 0.3
+SHORT_FOR = {"new york": "new york city"}  # the state's name too, but the city is meant
 MIN_SCORE = 0.5  # NER confidence below this is mostly noise on headlines
 
 
@@ -58,11 +59,27 @@ class GeoResult:
 def base_score(p: Place) -> float:
     if p.kind == "country":
         return 3.0
-    if p.kind == "admin1":
-        return 1.2
     if p.kind in ("region", "water"):
         return 1.0
-    return 0.4 + 0.25 * math.log10(p.population + 1) + (0.5 if p.capital else 0.0)
+    known = 0.25 * math.log10(p.population + 1) + 0.4 * math.log10(p.spellings + 1)
+    if (
+        p.kind == "admin1"
+    ):  # loses to its own big city (New York), not to a small town of its name (California, Maryland)
+        return max(1.2, known - 0.5)
+    return known + (0.5 if p.capital else 0.0)
+
+
+def own_name(p: Place, key: str) -> bool:
+    """Whether the place itself is called this, and not only by one of its alternate names."""
+    return normalize(p.name) in (key, SHORT_FOR.get(key))
+
+
+def lookup(gaz: Gazetteer, key: str) -> list[Place]:
+    """Candidates for a name. A country's name is never a namesake town abroad (China in Kagoshima, Lebanon
+    in Pennsylvania); a namesake state stays in play (Georgia)."""
+    found = gaz.lookup(key)
+    ccs = {p.cc for p in found if p.kind == "country"}
+    return [p for p in found if p.kind != "city" or p.cc in ccs] if ccs else found
 
 
 def mentions_for(gaz: Gazetteer, entities: list[tuple[Entity, float]]) -> list[Mention]:
@@ -80,7 +97,7 @@ def mentions_for(gaz: Gazetteer, entities: list[tuple[Entity, float]]) -> list[M
                 cands = landmark(gaz, lm)
         if not cands and e.label == "LOC":
             for k in variants(key):
-                cands = gaz.lookup(k)
+                cands = lookup(gaz, k)
                 if not cands and k in ALIAS_KEYS and (c := gaz.country(ALIAS_KEYS[k])):
                     cands = [c]
                 if cands:
@@ -88,7 +105,7 @@ def mentions_for(gaz: Gazetteer, entities: list[tuple[Entity, float]]) -> list[M
             if not cands and _cjk(key):
                 # No spaces in CJK: the entity can run on past the name (台北市長 = "Taipei mayor").
                 for n in range(len(key) - 1, 1, -1):
-                    if cands := next((c for k in variants(key[:n]) if (c := gaz.lookup(k))), []):
+                    if cands := next((c for k in variants(key[:n]) if (c := lookup(gaz, k))), []):
                         break
         if not cands and key in DEMONYMS and (c := gaz.country(DEMONYMS[key])):
             cands = [c]
@@ -120,10 +137,60 @@ def landmark(gaz: Gazetteer, key: str) -> list[Place]:
     return [c] if c else []
 
 
+# Given as a country, these are places in one.
+TERRITORIES = {normalize(k): "PS" for k in ("Gaza", "Gaza Strip", "West Bank", "Occupied West Bank", "East Jerusalem")}
+
+
+def _country_code(gaz: Gazetteer, name: str | None) -> str | None:
+    key = normalize(name or "")
+    if key in TERRITORIES or key in ALIAS_KEYS:
+        return TERRITORIES.get(key) or ALIAS_KEYS[key]
+    return next((p.cc for k in variants(key) for p in lookup(gaz, k) if p.kind == "country"), None)
+
+
+def _named(gaz: Gazetteer, key: str, cc: str | None, states: set[tuple[str, str]]) -> list[Place]:
+    """Places this name can mean, given the country and perhaps the state it is in."""
+    if key in LANDMARKS:
+        return landmark(gaz, key)
+    for k in variants(key):
+        found = lookup(gaz, k)
+        if cc:
+            here, minor = [p for p in found if p.cc == cc], gaz.minor(k, cc)
+            abroad = [p for p in found if p.kind in ("country", "water") or not p.cc]  # Hong Kong in China
+            if not abroad and [p.kind for p in found] == ["region"]:  # Golan Heights in Syria
+                abroad = found
+            found = [p for p in here + minor if (p.cc, p.admin1) in states] or here or minor or abroad
+        else:  # only names that need no country
+            found = [p for p in found + gaz.minor(k, "") if p.kind in ("country", "water") or not p.cc]
+        if found:
+            return found
+    return gaz.close(key, cc) if cc else []
+
+
+def from_hint(gaz: Gazetteer, place: str | None, country: str | None) -> GeoResult | None:
+    """The point for a place given in words by something that has read the reports: "Carrefour", "Haiti"."""
+    cc = _country_code(gaz, country)
+    parts = [place, *place.split(",")] if place else []
+    # "Charleston, West Virginia": the state decides which one.
+    states = {(p.cc, p.admin1) for x in parts[2:] for p in lookup(gaz, normalize(x)) if p.kind == "admin1"}
+    if normalize(country or "") in TERRITORIES:
+        parts.append(country)
+    for part in parts:
+        key = normalize(part)
+        cands = _named(gaz, key, TERRITORIES.get(key, cc), states)
+        if cands:
+            p = max(cands, key=lambda p: base_score(p) + (NAME_BONUS if own_name(p, key) else 0))
+            # The gazetteer has the official or local name (Janin, Al Hudaydah); the writer knows the usual one.
+            name = p.name if p.kind == "country" else part.strip()
+            return GeoResult(name, p.cc or cc, p.lat, p.lon, p.kind, 0.9)
+    c = gaz.country(cc) if cc else None
+    return GeoResult(c.name, c.cc, c.lat, c.lon, "country", 0.9) if c else None
+
+
 def _pick(m: Mention, context: set[str], sources: set[str]) -> Place:
     def score(p: Place) -> float:
         s = base_score(p)
-        if normalize(p.name) == m.key:
+        if own_name(p, m.key):
             s += NAME_BONUS
         if p.cc and p.cc in context:
             s += CONTEXT_BONUS

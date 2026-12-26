@@ -1,11 +1,9 @@
-// pnpm seed: upsert sources.json into sources (by url). Operator choices
-// (enabled, conditional-GET and failure state) are left alone on existing rows.
+// Make the sources table match sources.json. The url identifies a feed; its polling state
+// (conditional GET, failures, pace) survives, and feeds no longer in the file are switched off.
 
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { loadConfig } from './config.js';
-import { createPool, withTx, type Db } from './db.js';
-import { log } from './log.js';
+import { withTx, type Db } from './db.js';
+import type { Logger } from './log.js';
 
 export interface SourceSpec {
   name: string;
@@ -36,43 +34,33 @@ export function validateSources(raw: unknown): SourceSpec[] {
   });
 }
 
-export async function seedSources(db: Db, specs: SourceSpec[]): Promise<{ inserted: number; updated: number }> {
+export async function seedSources(db: Db, specs: SourceSpec[]): Promise<{ inserted: number; updated: number; retired: number }> {
   return withTx(db, async (tx) => {
-    let inserted = 0;
-    let updated = 0;
-    for (const s of specs) {
-      const r = await tx.query<{ inserted: boolean }>(
-        `INSERT INTO sources (name, url, kind, region, category, enabled)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (url) DO UPDATE SET
-           name = EXCLUDED.name, kind = EXCLUDED.kind, region = EXCLUDED.region, category = EXCLUDED.category
-         RETURNING (xmax = 0) AS inserted`,
-        // GDELT is not polled yet (see ingest/poller.ts), so it is seeded disabled.
-        [s.name, s.url, s.kind, s.region ?? null, s.category ?? null, s.kind === 'rss'],
-      );
-      if (r.rows[0]?.inserted) inserted++;
-      else updated++;
-    }
-    return { inserted, updated };
+    const r = await tx.query<{ inserted: boolean }>(
+      `INSERT INTO sources (name, url, kind, region, category)
+       SELECT name, url, kind, region, category
+       FROM jsonb_to_recordset($1::jsonb) AS x(name text, url text, kind text, region text, category text)
+       ON CONFLICT (url) DO UPDATE SET
+         name = EXCLUDED.name, kind = EXCLUDED.kind, region = EXCLUDED.region, category = EXCLUDED.category, enabled = true
+       RETURNING (xmax = 0) AS inserted`,
+      [JSON.stringify(specs)],
+    );
+    const inserted = r.rows.filter((x) => x.inserted).length;
+    // A feed that left the file stays, switched off, for as long as reports point at it.
+    const urls = [specs.map((s) => s.url)];
+    await tx.query(
+      `DELETE FROM sources s WHERE s.url <> ALL ($1)
+         AND NOT EXISTS (SELECT 1 FROM event_sources WHERE source_id = s.id)
+         AND NOT EXISTS (SELECT 1 FROM articles WHERE source_id = s.id)`,
+      urls,
+    );
+    const off = await tx.query('UPDATE sources SET enabled = false WHERE enabled AND url <> ALL ($1)', urls);
+    return { inserted, updated: r.rows.length - inserted, retired: off.rowCount ?? 0 };
   });
 }
 
-async function main() {
-  const cfg = loadConfig();
-  const file = process.argv[2] ?? cfg.sourcesFile;
+/** Runs at every start, before the first poll: a poll that is under way would still write for a feed that goes. */
+export async function seedFromFile(db: Db, file: string, log: Logger): Promise<void> {
   const specs = validateSources(JSON.parse(readFileSync(file, 'utf8')));
-  const db = createPool(cfg.databaseUrl, 2);
-  try {
-    const r = await seedSources(db, specs);
-    log.info('sources seeded', { file, total: specs.length, ...r });
-  } finally {
-    await db.end();
-  }
-}
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  main().catch((err) => {
-    log.error('seed failed', { err });
-    process.exit(1);
-  });
+  log.info('sources seeded', { total: specs.length, ...(await seedSources(db, specs)) });
 }

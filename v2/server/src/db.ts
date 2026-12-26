@@ -14,6 +14,8 @@ export function createPool(databaseUrl: string, max = 10): Db {
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
     application_name: 'mapr-ingestor',
+    // pg_search tries to take over every join with LIMIT, and warns each time it cannot take over a scan.
+    options: '-c paradedb.enable_join_custom_scan=off -c paradedb.planner_warnings=off',
   });
   // An idle client error (db restart) must not crash the process.
   pool.on('error', () => {});
@@ -35,20 +37,46 @@ export async function withTx<T>(db: Db, fn: (tx: Tx) => Promise<T>): Promise<T> 
   }
 }
 
-/** pgvector literal. */
-export function toVector(v: ArrayLike<number>): string {
-  return '[' + Array.from(v, (x) => (Number.isFinite(x) ? x : 0).toString()).join(',') + ']';
+/** Tell the Worker the event changed: its cursor follows event_activity. */
+export async function touchEvent(q: Queryable, eventId: number): Promise<void> {
+  await q.query(
+    `INSERT INTO event_activity (event_id, updated_at) VALUES ($1, now())
+     ON CONFLICT (event_id) DO UPDATE SET updated_at = now()`,
+    [eventId],
+  );
 }
 
-export function parseVector(s: string): number[] {
-  return s.slice(1, -1).split(',').map(Number);
+/** pgvector literal, for vector and halfvec parameters. */
+export function toVector(v: ArrayLike<number>): string {
+  let s = '[';
+  for (let i = 0; i < v.length; i++) s += (i ? ',' : '') + (Number.isFinite(v[i]) ? +v[i]!.toPrecision(6) : 0);
+  return s + ']';
+}
+
+const HALF = (() => {
+  // Every half-precision value, so decoding 1024 of them is 1024 lookups.
+  const t = new Float32Array(65536);
+  for (let h = 0; h < 65536; h++) {
+    const exp = (h >> 10) & 31;
+    const frac = h & 1023;
+    const mag = exp === 0 ? frac * 2 ** -24 : exp === 31 ? (frac ? NaN : Infinity) : (1 + frac / 1024) * 2 ** (exp - 15);
+    t[h] = h & 0x8000 ? -mag : mag;
+  }
+  return t;
+})();
+
+/** Decode halfvec_send(): int16 dimensions, int16 unused, then big-endian half floats. */
+export function fromHalfvec(b: Buffer): Float32Array {
+  const n = b.readInt16BE(0);
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = HALF[b.readUInt16BE(4 + 2 * i)]!;
+  return out;
 }
 
 /**
- * Apply additive migrations (0002 and later) that docker-entrypoint-initdb.d
- * did not run because the database already existed. 0001 is the base schema
- * and is never re-applied here. Applied files are recorded in mapr_migrations;
- * files must be idempotent because initdb may already have run them once.
+ * Apply the migrations after 0001, the base schema, which Postgres itself runs when it creates the
+ * database. Applied files are recorded in mapr_migrations. They must be idempotent: databases made
+ * before this split ran some of them without a record.
  */
 export async function applyMigrations(db: Db, dir: string, logger?: Logger): Promise<string[]> {
   let files: string[];

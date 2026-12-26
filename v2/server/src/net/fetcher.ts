@@ -7,6 +7,8 @@ export class FetchError extends Error {
   constructor(
     message: string,
     readonly status?: number,
+    /** Seconds the site asked us to wait (429 and 503). */
+    readonly retryAfterS?: number,
   ) {
     super(message);
   }
@@ -19,7 +21,8 @@ export interface FetchOptions {
   maxBytes: number;
   maxRedirects: number;
   userAgent: string;
-  accept?: string;
+  /** Send the bare headers (see PLAIN_HEADERS) instead of ours. */
+  plainHeaders?: boolean;
   signal?: AbortSignal;
   dispatcher?: Dispatcher;
   resolver?: Resolver;
@@ -47,6 +50,10 @@ export function createGuardedAgent(timeoutMs: number): Agent {
 }
 
 let defaultAgent: Agent | undefined;
+
+const FEED_ACCEPT = 'application/rss+xml, application/atom+xml, application/rdf+xml, application/xml;q=0.9, text/xml;q=0.9, */*;q=0.5';
+/** Some firewalls refuse a feed reader's Accept list or an unfamiliar User-Agent, others refuse these. */
+const PLAIN_HEADERS = { 'user-agent': 'Mozilla/5.0 (compatible; MAPR/2.0; +https://mapr.stbrn.studio)', accept: '*/*' };
 
 function header(h: Record<string, string | string[] | undefined>, name: string): string | undefined {
   const v = h[name];
@@ -97,8 +104,7 @@ export async function fetchFeed(url: string, o: FetchOptions): Promise<FetchResu
   const dispatcher = o.dispatcher ?? (defaultAgent ??= createGuardedAgent(o.timeoutMs));
   const signal = o.signal ? AbortSignal.any([o.signal, AbortSignal.timeout(o.timeoutMs)]) : AbortSignal.timeout(o.timeoutMs);
   const headers: Record<string, string> = {
-    'user-agent': o.userAgent,
-    accept: o.accept ?? 'application/rss+xml, application/atom+xml, application/rdf+xml, application/xml;q=0.9, text/xml;q=0.9, */*;q=0.5',
+    ...(o.plainHeaders ? PLAIN_HEADERS : { 'user-agent': o.userAgent, accept: FEED_ACCEPT }),
     'accept-encoding': 'gzip, deflate, br',
   };
   if (o.etag) headers['if-none-match'] = o.etag;
@@ -136,7 +142,8 @@ export async function fetchFeed(url: string, o: FetchOptions): Promise<FetchResu
     }
     if (res.statusCode < 200 || res.statusCode >= 300) {
       await res.body.dump().catch(() => {});
-      throw new FetchError(`HTTP ${res.statusCode}`, res.statusCode);
+      const wait = Number(header(h, 'retry-after'));
+      throw new FetchError(`HTTP ${res.statusCode}`, res.statusCode, wait > 0 ? wait : undefined);
     }
     let raw: Buffer;
     try {

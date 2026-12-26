@@ -17,7 +17,7 @@ ALIASES: dict[str, str] = {
     "North Korea": "KP", "South Korea": "KR", "Russia": "RU", "Iran": "IR", "Syria": "SY", "Laos": "LA",
     "Vietnam": "VN", "Bolivia": "BO", "Venezuela": "VE", "Tanzania": "TZ", "Moldova": "MD", "Turkey": "TR",
     "Türkiye": "TR", "Czechia": "CZ", "Czech Republic": "CZ", "Ivory Coast": "CI", "Burma": "MM", "Myanmar": "MM",
-    "Palestine": "PS", "West Bank": "PS", "Gaza": "PS", "Gaza Strip": "PS", "Holland": "NL", "Vatican": "VA",
+    "Palestine": "PS", "Holland": "NL", "Vatican": "VA",
     "East Timor": "TL", "Timor-Leste": "TL", "Eswatini": "SZ", "Swaziland": "SZ", "Cape Verde": "CV",
     "Macedonia": "MK", "North Macedonia": "MK", "Micronesia": "FM", "Brunei": "BN", "Kosovo": "XK",
 }  # fmt: skip

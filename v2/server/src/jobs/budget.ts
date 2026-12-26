@@ -6,14 +6,6 @@
 
 import type { Queryable } from '../db.js';
 
-export interface AiUsage {
-  maprNeurons: number;
-  /** Account-wide neurons from Cloudflare analytics, when known. Includes MAPR's own use. */
-  accountNeurons: number | null;
-  /** MAPR's counter at the moment accountNeurons was read. */
-  maprNeuronsAtRead?: number | null;
-}
-
 export interface BudgetDecision {
   open: boolean;
   used: number;
@@ -40,15 +32,8 @@ export function nextUtcMidnight(now: Date): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
 }
 
-/**
- * used = account-wide figure (which already counts MAPR) + what MAPR spent since
- * that figure was read; MAPR's own counter alone when the account is unknown.
- * Closed when used >= ceiling.
- */
-export function budgetDecision(usage: AiUsage | null, ceiling: number, now: Date, paceHeadStartMs?: number): BudgetDecision {
-  const mapr = usage?.maprNeurons ?? 0;
-  const account = usage?.accountNeurons ?? null;
-  const used = account === null ? mapr : Math.max(mapr, account + Math.max(0, mapr - (usage?.maprNeuronsAtRead ?? 0)));
+/** Closed when today's neurons reach the ceiling, or, when paced, the share of it released so far. */
+export function budgetDecision(used: number, ceiling: number, now: Date, paceHeadStartMs?: number): BudgetDecision {
   if (used >= ceiling) return { open: false, used, ceiling, resumeAt: nextUtcMidnight(now), paced: false };
   if (paceHeadStartMs !== undefined && used >= pacedAllowance(ceiling, now, paceHeadStartMs)) {
     const midnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
@@ -58,16 +43,10 @@ export function budgetDecision(usage: AiUsage | null, ceiling: number, now: Date
   return { open: true, used, ceiling, resumeAt: null, paced: false };
 }
 
-export async function readUsage(q: Queryable, now: Date): Promise<AiUsage | null> {
-  const r = await q.query<{ mapr_neurons: number; account_neurons: number | null; mapr_neurons_at_read: number | null }>(
-    'SELECT mapr_neurons, account_neurons, mapr_neurons_at_read FROM ai_usage WHERE day = $1::date',
-    [utcDay(now)],
-  );
-  const row = r.rows[0];
-  const num = (v: number | null) => (v === null ? null : Number(v));
-  return row
-    ? { maprNeurons: Number(row.mapr_neurons), accountNeurons: num(row.account_neurons), maprNeuronsAtRead: num(row.mapr_neurons_at_read) }
-    : null;
+/** Neurons spent on the UTC day of `now`. */
+export async function neuronsUsed(q: Queryable, now: Date): Promise<number> {
+  const r = await q.query<{ n: number }>('SELECT mapr_neurons AS n FROM ai_usage WHERE day = $1::date', [utcDay(now)]);
+  return Number(r.rows[0]?.n ?? 0);
 }
 
 export class BudgetGate {
@@ -79,25 +58,15 @@ export class BudgetGate {
   ) {}
 
   async check(now: Date = new Date()): Promise<BudgetDecision> {
-    return budgetDecision(await readUsage(this.q, now), this.ceiling, now, this.paceHeadStartMs);
+    return budgetDecision(await neuronsUsed(this.q, now), this.ceiling, now, this.paceHeadStartMs);
   }
 }
 
-/** Add neurons MAPR itself spent today (to be called by AI handlers after each call). */
+/** Add neurons spent today (called after each Workers AI call). */
 export async function recordNeurons(q: Queryable, neurons: number, now: Date = new Date()): Promise<void> {
   await q.query(
     `INSERT INTO ai_usage (day, mapr_neurons) VALUES ($1::date, $2)
      ON CONFLICT (day) DO UPDATE SET mapr_neurons = ai_usage.mapr_neurons + EXCLUDED.mapr_neurons`,
-    [utcDay(now), neurons],
-  );
-}
-
-/** Store the account-wide figure read from Cloudflare analytics. */
-export async function recordAccountNeurons(q: Queryable, neurons: number, now: Date = new Date()): Promise<void> {
-  await q.query(
-    `INSERT INTO ai_usage (day, account_neurons, account_read_at, mapr_neurons_at_read) VALUES ($1::date, $2, now(), 0)
-     ON CONFLICT (day) DO UPDATE SET account_neurons = EXCLUDED.account_neurons, account_read_at = now(),
-       mapr_neurons_at_read = ai_usage.mapr_neurons`,
     [utcDay(now), neurons],
   );
 }

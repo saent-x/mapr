@@ -31,7 +31,8 @@ The trade-off is that TEI may be faster or use less RAM for some models. If the 
 | `mapr_embedder/models.py` | candidate registry (repo ids, prompts, native dims, Matryoshka, licence) and the 1024-dim plan |
 | `mapr_embedder/encoder.py` | sentence-transformers wrapper: threads, max 512 tokens, prompts, truncation, L2 normalisation |
 | `mapr_embedder/server.py` | FastAPI app, micro-batcher, env config |
-| `Dockerfile`, `compose.embedder.yml` | image (Python 3.12, CPU torch) and service on `127.0.0.1:8788`, `restart: unless-stopped` |
+| `mapr_embedder/geo/` | places: name recognition, the GeoNames gazetteer (`build.py`) and choosing one place per event (`resolve.py`) |
+| `Dockerfile` | image (Python 3.12, CPU torch); the service is `embedder` in `../deploy/stbrn-studios/compose.yml` |
 | `requirements*.txt` | pinned: `requirements.in` (top level), `requirements.txt` (full set), `requirements-torch-cpu.txt`, `requirements-dev.txt` |
 | `bakeoff/build_dataset.py` | builds `dataset.jsonl`, `queries.jsonl`, `dataset_stats.json` from the old app's `mapr.db` (opened read-only) |
 | `bakeoff/curated_groups.json` | hand-reviewed same-event groups (see Dataset) |
@@ -63,6 +64,7 @@ docker run --rm --name mapr-bakeoff \
   --user 10001:10001 --cpus 12 --memory 24g \
   -v /data/mapr/models:/models \
   -v /data/mapr/bakeoff:/out \
+  -v ./bakeoff:/app/bakeoff:ro \
   -e HF_TOKEN \
   mapr-embedder:local \
   python -m bakeoff.run --cache-dir /models --out /out
@@ -128,28 +130,27 @@ Build it with `git show 4045e4e:data/mapr.db > /tmp/mapr.db`, then `python3 -m b
 - **Biased candidate mining.** Positives were mined by lexical overlap and then curated, so pairs with no shared words (most cross-lingual ones) are under-represented. Non-English retrieval rests on only 11 queries.
 - **48 h window vs 72 h labels.** Some gold events span up to 72 h while the clustering window is 48 h, which caps clustering recall for every model equally.
 
-## Start the service with the winning model
+## The service
+
+`deploy.sh` builds the image, fetches the models into `/data/mapr/models` and starts it. It then runs offline: a restart never asks the Hugging Face Hub.
 
 ```bash
-cd mapr/v2/embedder
-sudo install -d -o 10001 -g 10001 /data/mapr/models     # already done if the bake-off ran
-echo 'EMBED_MODEL_ID=<winner from results.md>' > .env      # no secrets in this file
-docker compose -f compose.embedder.yml up -d --build
 curl -s 127.0.0.1:8788/healthz
 curl -s 127.0.0.1:8788/embed -H 'content-type: application/json' \
   -d '{"texts":["Cyclone Narelle hits far north Queensland"]}' | head -c 120; echo
+curl -s 127.0.0.1:8788/geocode -H 'content-type: application/json' \
+  -d '{"events":[{"texts":[{"text":"Cyclone Narelle hits far north Queensland","weight":3}],"hint":{"place":"Cairns","country":"Australia"}}]}'; echo
 ```
 
-- It listens on `127.0.0.1:8788` only. Containers in the `mapr` compose project (`../deploy/stbrn-studios/compose.yml`) can reach it as `http://embedder:8788`.
-- The first start downloads the weights unless the bake-off already cached them, so the health check allows 10 minutes. After that, set `EMBED_HF_OFFLINE=1` in `.env` so restarts never call the Hub. Also pin `EMBED_MODEL_REVISION=<commit sha>` (from `/data/mapr/models/models--<org>--<name>/refs/main`).
-- Settings (environment variables): `MODEL_ID`, `MODEL_REVISION`, `MAX_SEQ_LENGTH=512`, `BATCH_SIZE=32`, `MAX_TEXTS_PER_REQUEST=256`, `MAX_CHARS_PER_TEXT=8000`, `TORCH_THREADS=12` (`EMBED_THREADS` in compose), `BATCH_WAIT_MS=5`, `MATRYOSHKA` (only for models not in the registry), `QUERY_PROMPT_NAME` / `DOC_PROMPT_NAME` (override the registry prompts), `LOG_LEVEL`. The container memory limit is 8 GB; a 0.6B fp32 model needs about 3 GB.
-- Set the ingestor's join threshold to the "best T (sweep)" value for the chosen model in `results.md`. Thresholds do not transfer between models.
+- It listens on `127.0.0.1:8788` only. The other containers reach it as `http://embedder:8788`.
+- `/geocode` answers with one place per event. `hint` is the place in words, from something that has read the reports. When the gazetteer knows it, the texts are not read at all. Small towns and districts are only found through a hint with a country, because their names mean too many other things.
+- Settings (environment variables): `MODEL_ID`, `MODEL_REVISION`, `MAX_SEQ_LENGTH=512`, `BATCH_SIZE=32`, `MAX_TEXTS_PER_REQUEST=256`, `MAX_CHARS_PER_TEXT=8000`, `TORCH_THREADS=12`, `BATCH_WAIT_MS=5`, `MATRYOSHKA` (only for models not in the registry), `QUERY_PROMPT_NAME` / `DOC_PROMPT_NAME` (override the registry prompts), `NER_MODEL_ID`, `NER_SCRIPT_MODEL_ID`, `GAZETTEER_PATH`, `LOG_LEVEL`.
 
 ## Switch models
 
 1. Make sure the model is 1024-compatible and was scored in the bake-off. For a model outside the registry, re-run the bake-off with `--models <the four candidates> <new id>`. Cached models are not re-embedded, and `results.*` only lists the models named in that run.
-2. Change `EMBED_MODEL_ID` (and `EMBED_MODEL_REVISION`) in `.env`, then run `docker compose -f compose.embedder.yml up -d`. Use `EMBED_HF_OFFLINE=0` for the first start if the weights are not cached yet.
-3. **Re-embed everything.** Vectors from different models are not comparable: `articles.embedding`, `events.centroid` and `watches.embedding` must all be recomputed, and the ingestor threshold changed. Every response carries `"model"`, so the ingestor can refuse to mix models.
+2. Set `MODEL_ID` (and `MODEL_REVISION`) for the embedder in `compose.yml` and run `deploy.sh`, which fetches it.
+3. **Re-embed everything.** Vectors from different models are not comparable: every `events.centroid` must be recomputed, and `CLUSTER_THRESHOLD` in the ingestor's config tuned again.
 
 ## Alternative: TEI
 
