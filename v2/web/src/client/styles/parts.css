@@ -760,7 +760,6 @@ a.m-report:hover strong {
 }
 .m-toggles button[aria-pressed='false'] {
   color: var(--ink-3);
-  text-decoration: line-through;
 }
 .m-toggles button[aria-pressed='false'] svg {
   opacity: 0.35;
