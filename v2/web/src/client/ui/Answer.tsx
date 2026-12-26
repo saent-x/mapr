@@ -132,7 +132,7 @@ function Written({ q, nums }: { q: Query; nums: Map<number, number> }) {
   const a = answer.value;
   if (!a)
     return shown.value.length ? (
-      <button type="button" class="m-btn m-btn--wide" onClick={() => void writeAnswer(q)}>
+      <button type="button" class="m-btn m-btn--solid m-btn--wide" onClick={() => void writeAnswer(q)}>
         Write an answer
       </button>
     ) : null;

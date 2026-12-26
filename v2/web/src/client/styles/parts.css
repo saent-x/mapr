@@ -982,11 +982,14 @@ a.m-report:hover strong {
   height: 32px;
   display: grid;
   place-items: center;
-  border: 0;
+  border: var(--edge);
   border-radius: var(--radius-1);
-  background: var(--ink);
-  color: var(--on-ink);
+  background: var(--surface);
+  color: var(--ink);
   font: 500 11px/1 var(--sans);
+}
+.m-avatar:hover {
+  background: var(--surface-sunk);
 }
 .m-menu {
   position: absolute;
