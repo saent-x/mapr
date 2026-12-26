@@ -6,7 +6,7 @@ import { count, filtered, liveCount, hours, cats, sevs, listed, loaded, pastLoad
 import { CitedText, EventRow } from './bits';
 
 type Tab = 'latest' | 'top' | 'brief';
-const tab = signal<Tab>('latest');
+export const tab = signal<Tab>('latest');
 const STEP = 60;
 const room = signal(STEP);
 

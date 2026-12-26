@@ -10,6 +10,7 @@ import Reports from './pages/Reports';
 import Sources from './pages/Sources';
 import Watchlists from './pages/Watchlists';
 import { route, startRouter, type Page } from './router';
+import { startShared } from './shared';
 import { ask, closeEvent, listed, query, replay, select, selected, selectedId, spot, start, theme } from './state';
 import { focusAsk } from './ui/Ask';
 import { Toasts } from './ui/bits';
@@ -87,6 +88,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 startRouter();
+startShared();
 render(
   <Guard>
     <App />
