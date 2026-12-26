@@ -98,7 +98,7 @@ describe('push notifications', () => {
   });
 
   it('are off without a key, and never post outside the browsers’ push services', async () => {
-    const b = new Browser();
+    const b = new Browser(undefined, undefined, { VAPID_KEY: undefined });
     expect((await b.call('PUT', '/api/me/push', subscription())).status).toBe(401);
     await b.signUp();
     expect((await b.call<any>('GET', '/api/me/push')).body).toEqual({ key: null });
