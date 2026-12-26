@@ -1,4 +1,4 @@
-import { isFresh } from '../snapshot';
+import { isFresh } from '../window';
 import type { EventsResponse, LiveMessage, MaprEvent } from '../types';
 import { countries, place } from './geo';
 import { createFlat } from './flat';

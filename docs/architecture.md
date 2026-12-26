@@ -18,14 +18,15 @@ flowchart LR
 
   subgraph cloudflare [Cloudflare, v2/web]
     worker[Worker]
-    kv[(KV<br/>last 24 hours)]
-    hub[LiveHub<br/>Durable Object]
-    worker <--> kv
-    worker --> hub
+    hub[LiveHub<br/>last 24 hours]
+    d1[(D1<br/>accounts, watches,<br/>answers, briefs)]
+    worker <--> hub
+    worker <--> d1
   end
 
   worker -- tunnel --> ingestor
-  worker -- page and /api/events --> desk([Desk])
+  worker -- answers, watches, brief --> ai
+  worker -- page and /api --> desk([Desk])
   hub -- live changes --> desk
 ```
 
@@ -36,7 +37,7 @@ flowchart LR
 3. **Cluster.** A near repeat joins the event of the article it copies. Anything else is embedded and compared with recent events. It joins the closest one if that is similar enough and close enough in time, or starts a new event.
 4. **Place.** The embedder finds place names in the headlines and looks them up in a GeoNames gazetteer.
 5. **Triage.** Clef-flash on Workers AI decides whether the event matters, what kind it is and how severe. An event is triaged again when more outlets pick it up.
-6. **Publish.** Each change moves the event's row in `event_activity`. Once a minute the Worker asks for everything after its last cursor, updates the 24-hour window in KV, and tells LiveHub, which pushes the change to every open desk.
+6. **Publish.** Each change moves the event's row in `event_activity`. Once a minute the Worker asks for everything after its last cursor, and hands the changes to LiveHub, a Durable Object. The hub keeps the last 24 hours, numbers each change and pushes it to every open desk. A desk that was away gives its last number and gets what it missed.
 
 Steps 4 and 5 are jobs in a Postgres queue, so a crash or an outage delays them and loses nothing.
 
@@ -45,8 +46,8 @@ Steps 4 and 5 are jobs in a Postgres queue, so a crash or an outage delays them 
 | From | To | Interface | Defined in |
 | --- | --- | --- | --- |
 | Ingestor | Embedder | `POST /embed`, `POST /geocode` | `v2/embedder/mapr_embedder/server.py` |
-| Worker | Ingestor | `GET /v1/events`, with a bearer token and a cursor | `v2/server/src/http/server.ts` |
-| Desk | Worker | `GET /api/events`, then a WebSocket on `/live` | `v2/web/src/index.ts`, `v2/web/src/live.ts` |
+| Worker | Ingestor | `/v1/…`, with a bearer token | `v2/web/API.md`, part A |
+| Desk | Worker | `/api/…`, and a WebSocket on `/live` | `v2/web/API.md`, part B |
 
 The event's shape is written twice: the query in `v2/server/src/http/server.ts` and the type in `v2/web/src/types.ts`. Change both together.
 
@@ -56,15 +57,24 @@ The event's shape is written twice: the query in `v2/server/src/http/server.ts` 
 | --- | --- |
 | Article text | 72 hours |
 | Article records, for spotting repeats | 7 days |
-| Events, their vectors, sources and quoted spans of up to 300 characters | 30 days, or for good once pinned |
+| Events, their vectors, sources and quoted spans of up to 300 characters | 30 days, or for as long as someone has the event saved |
+| Answers and alerts | 30 days |
+| Accounts, watches, saved events and reports | Until their owner deletes them |
 
-`mapr_retention()` in the migrations enforces this every hour.
+On the server, `mapr_retention()` in the migrations enforces this every hour. On Cloudflare, the Worker does each morning.
 
 ## AI budget
 
-Workers AI gives the account a free daily allowance. The ingestor stops at `DAILY_NEURON_CEILING`, which sits below it, and spreads that over the day so fresh events are always being scored. Events with more sources go first. When the allowance runs out, jobs wait for the reset at 00:00 UTC. Triage jobs for events more than 48 hours old are dropped.
+Workers AI gives the account 10,000 free neurons a day. The two halves share them:
 
-The gate counts only what MAPR spends. Other projects on the same Cloudflare account are not counted yet.
+| Part | Limit | Set in |
+| --- | --- | --- |
+| Ingestor, for triage | 9,000 | `DAILY_NEURON_CEILING` |
+| Worker, for answers, watches and the brief | 850 | `v2/web/src/quota.ts` |
+
+The ingestor spreads its share over the day so that fresh events are always being scored. Events with more sources go first. Triage jobs for events more than 48 hours old are dropped. When a share runs out, that work waits for the reset at 00:00 UTC.
+
+The limits count only what MAPR spends. Other projects on the same Cloudflare account are not counted yet.
 
 ## Choices and reasons
 
@@ -74,7 +84,9 @@ The gate counts only what MAPR spends. Other projects on the same Cloudflare acc
 | Postgres for rows, vectors and full text (ParadeDB) | One database to run, and search can combine meaning and keywords in one query |
 | `BAAI/bge-m3` for embeddings | In our own test it grouped events nearly as well as the best model and ran 20 times faster on this CPU. The method is in `v2/embedder/README.md` |
 | Similarity threshold of 0.71 | Tuned for `bge-m3` in the same test. It does not carry over to another model |
-| A one-value KV snapshot | The desk still opens if the server is down |
+| The last 24 hours live in the hub as well | The desk still opens if the server is down |
+| Passkeys, with a recovery code | No passwords to leak and no email service to run |
+| Answers must cite, and the Worker checks each citation | A reader can open the reports behind every sentence |
 | Hibernating WebSockets in one Durable Object | An idle desk costs nothing |
 | A bundled basemap | No map tiles, keys or requests to third parties |
 

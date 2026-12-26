@@ -1,36 +1,83 @@
-# mapr web (v2)
+# mapr web
 
-Cloudflare Worker for the MAPR watch desk.
+The desk and its API: one Cloudflare Worker on `mapr.stbrn.studio`. The endpoints are in [API.md](API.md).
 
-- Cron, every minute: pages `GET $INGEST_URL/v1/events` from the stored cursor, merges into a 24h window (drops `relevant === false`), writes one KV value (`snapshot:v1`: events + cursor) only when the ingestor returned something, and pushes changes to the `LiveHub` Durable Object.
-- `GET /api/events`: the window, severity desc then `updated_at` desc. Cached 15s.
-- `GET /live`: WebSocket (hibernating). Messages: `{ type: "events", upsert: Event[], remove: id[] }`. Send `ping`, get `pong`.
-- `GET /healthz`: `{ ok, snapshot_age_s, events, cursor }`. Snapshot age grows while nothing changes upstream.
-- Everything else: the desk page from `dist/public`, built by `scripts/build-client.mjs`. The v4 "field atlas" desk: a three.js globe and a d3 Equal Earth sheet (`src/client/globe.ts`, `flat.ts`), drawn from a bundled Natural Earth 1:110m basemap (land, coast, borders, country shapes). Ask the map (`query.ts`) flies the view to the place, shades the matching countries, dims other events, pins numbered callouts and answers in the left panel. No third-party requests: map data and fonts are bundled. `src/client/_headers` sets the CSP.
+```mermaid
+flowchart LR
+  desk([Desk]) -- page, /api --> worker[Worker]
+  desk <-- /live --> hub[LiveHub<br/>last 24 hours]
+  worker <--> hub
+  worker <--> d1[(D1<br/>accounts, watches,<br/>answers, briefs)]
+  worker --> ai[Workers AI]
+  worker -- tunnel --> server[Ingest server<br/>30 days of events]
+```
+
+## How it works
+
+- **News in.** Every minute the Worker asks the ingest server for changes and hands them to LiveHub, a Durable Object. The hub stores the last 24 hours, gives each change a number and sends it to every open desk. A desk that connects with its last number gets what it missed.
+- **Answers.** A question goes through the server's search. Gemma writes an answer from up to twelve of the events it finds, the closest and then the heaviest, and has to cite them. Citations of anything else are removed as the text streams.
+- **Watches.** Places, categories and severity are matched on every sync. Watches with free words are checked every five minutes: search finds events near the words and Clef decides. An event alerts once per watch. Alerts go to open desks at once, and to browsers with notifications switched on at most every five minutes.
+- **Brief.** Written once a morning from the heaviest events, at most two from one country.
+- **Accounts.** Passkeys, with a recovery code for when they are all lost. Only hashes of session tokens and codes are stored.
+- **When the server is away.** The desk, recent events, accounts and saved work stay up. Search, history and new answers return `upstream`.
+
+## Files
+
+| Path | Holds |
+| --- | --- |
+| `src/index.ts` | Routes and scheduled jobs |
+| `src/live.ts`, `src/sync.ts` | The hub and the sync that feeds it |
+| `src/ask.ts`, `src/brief.ts`, `src/watches.ts` | Everything that uses a model |
+| `src/push.ts`, `src/client/sw.js` | Notifications for closed desks |
+| `src/model.ts`, `src/quota.ts`, `src/cite.ts` | Model calls, their limits, and the citation check |
+| `src/auth.ts`, `src/account.ts`, `src/pins.ts`, `src/copies.ts`, `src/markdown.ts` | Accounts and what they own |
+| `src/events.ts`, `src/ingest.ts` | One event by id, and the client for the ingest server |
+| `src/types.ts`, `src/window.ts` | Shared with the page |
+| `src/client` | The page: a three.js globe and a d3 flat map on a bundled basemap. Nothing loads from a third party. |
+| `migrations` | D1 tables |
 
 ## Develop
 
 ```sh
 pnpm install
 pnpm typecheck
-pnpm test        # builds the page, then vitest inside workerd (@cloudflare/vitest-plugin)
-
-echo 'INGEST_TOKEN=...' > .dev.vars
-pnpm wrangler dev --test-scheduled --var INGEST_URL:https://<ingest-host>
-curl 'http://localhost:8787/__scheduled?cron=*+*+*+*+*'   # run one cron tick
+pnpm test                                   # builds the page, then runs vitest inside workerd
 ```
 
-## Deploy (once)
+To run it all:
 
 ```sh
-pnpm wrangler kv namespace create SNAPSHOT   # paste the id into wrangler.jsonc
-# set vars.INGEST_URL in wrangler.jsonc to the tunnel hostname
-pnpm wrangler secret put INGEST_TOKEN        # the ingestor's API_TOKEN
-pnpm wrangler deploy
+echo 'INGEST_TOKEN=...' > .dev.vars
+pnpm exec wrangler d1 migrations apply mapr --local
+pnpm dev --host localhost:8787 --var INGEST_URL:https://<ingest-host>
+curl 'localhost:8787/cdn-cgi/handler/scheduled?cron=*+*+*+*+*'   # one sync
 ```
 
-Custom domain: uncomment `routes` in `wrangler.jsonc`, then deploy.
+Without `--host`, the Worker believes it is on the live address and passkeys fail. Model calls go to the real Workers AI and count against the daily allowance.
+
+## Deploy
+
+```sh
+pnpm test
+pnpm exec wrangler d1 migrations apply mapr --remote   # only when there is a new file in migrations
+pnpm run deploy
+```
+
+Two secrets, set with `pnpm exec wrangler secret put <name>`:
+
+| Secret | Holds |
+| --- | --- |
+| `INGEST_TOKEN` | The ingest server's API token |
+| `VAPID_KEY` | The key that signs push notifications. Without it they are off. A new key ends every subscription: empty the `push_subs` table after setting one, and people turn notifications on again. |
+
+To make a `VAPID_KEY` and set it without showing it:
+
+```sh
+node -e 'crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign"]).then(async k=>{const {kty,crv,d,x,y}=await crypto.subtle.exportKey("jwk",k.privateKey);process.stdout.write(JSON.stringify({kty,crv,d,x,y}))})' | pnpm exec wrangler secret put VAPID_KEY
+```
 
 ## Cost
 
-Workers, KV and one Durable Object only. At most one KV write per minute, none while upstream is quiet. Sockets hibernate, so an idle hub bills no duration.
+Everything fits what the Workers plan includes. Sockets hibernate, so an idle desk costs nothing.
+
+Workers AI gives the account 10,000 free neurons a day. The ingest server uses up to 9,000 and the Worker up to 850. `src/quota.ts` splits that share between visitors, members, watches and the brief. When it runs out, model work waits until 00:00 UTC. It is never done by something worse.

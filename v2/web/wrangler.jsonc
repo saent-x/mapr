@@ -3,33 +3,49 @@
   "name": "mapr",
   "main": "src/index.ts",
   "compatibility_date": "2026-10-01",
-  "workers_dev": true,
+  "minify": true,
+  "upload_source_maps": true,
+  // One public address: sessions and passkeys belong to it.
+  "workers_dev": false,
+  "preview_urls": false,
   "routes": [{ "pattern": "mapr.stbrn.studio", "custom_domain": true }],
 
   "build": { "command": "node scripts/build-client.mjs" },
   "assets": {
     "directory": "./dist/public",
-    "not_found_handling": "none",
-    "run_worker_first": ["/api/*", "/live", "/healthz"]
+    "binding": "ASSETS",
+    // /watchlists, /e/123 and the other desk paths are all index.html.
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/live", "/healthz", "/e/*"]
   },
 
-  "triggers": { "crons": ["* * * * *"] },
-
-  "kv_namespaces": [
-    { "binding": "SNAPSHOT", "id": "9490a186a34e46ad88958b603b22f65c" }
-  ],
+  // Every minute: news and live updates. Every five: watches with free text, pins. Mornings: the daily brief (once; the later runs are retries).
+  "triggers": { "crons": ["* * * * *", "*/5 * * * *", "7 5-8 * * *"] },
 
   "durable_objects": {
     "bindings": [{ "name": "LIVE", "class_name": "LiveHub" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LiveHub"] }],
 
+  "d1_databases": [
+    { "binding": "DB", "database_name": "mapr", "database_id": "87816855-2684-4c43-9804-704b94721e42", "migrations_dir": "migrations" }
+  ],
+
+  "ai": { "binding": "AI", "remote": true },
+
+  // Per caller, per minute. The daily quotas are in src/quota.ts.
+  "ratelimits": [
+    { "name": "RL_API", "namespace_id": "4101", "simple": { "limit": 300, "period": 60 } },
+    { "name": "RL_AUTH", "namespace_id": "4102", "simple": { "limit": 20, "period": 60 } },
+    { "name": "RL_ASK", "namespace_id": "4103", "simple": { "limit": 8, "period": 60 } }
+  ],
+
   "vars": {
-    // Public hostname of the Cloudflare Tunnel in front of the ingestor API (127.0.0.1:8787).
+    // Public hostname of the Cloudflare Tunnel in front of the ingest server (127.0.0.1:8787).
     "INGEST_URL": "https://mapr-api.stbrn.studio"
   },
-  // Secret, never in this file: `wrangler secret put INGEST_TOKEN` (the ingestor's API_TOKEN).
-  // Local dev: put INGEST_TOKEN=... in .dev.vars.
+  // Secrets, never in this file: INGEST_TOKEN (the ingest server's API_TOKEN) and VAPID_KEY (signs push notifications).
+  // README.md says how to make and set them. Local dev: put them in .dev.vars.
 
-  "observability": { "enabled": true }
+  "observability": { "enabled": true, "traces": { "enabled": true, "head_sampling_rate": 0.05 } }
 }
