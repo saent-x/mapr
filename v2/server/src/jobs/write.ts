@@ -11,6 +11,7 @@ const MAX_REPORTS = 6;
 /** Older events are left as they are: nobody is waiting for them. */
 export const WRITE_MAX_AGE_HOURS = 72;
 
+/** The newest report of each outlet, those with text first. Posts on social media only when there is room. */
 export async function loadReports(q: Queryable, eventId: number): Promise<{ sourceCount: number; reports: Report[] } | null> {
   const e = await q.query<{ source_count: number; written_sources: number | null }>(
     'SELECT source_count, written_sources FROM events WHERE id = $1 AND relevant AND last_seen > now() - make_interval(hours => $2)',
@@ -21,11 +22,11 @@ export async function loadReports(q: Queryable, eventId: number): Promise<{ sour
   const r = await q.query<{ outlet: string; region: string | null; published_at: Date | null; title: string; text: string | null }>(
     `SELECT outlet, region, published_at, title, text FROM (
        SELECT DISTINCT ON (es.outlet)
-              es.outlet, s.region, es.published_at, es.title, coalesce(a.body_text, es.span) AS text
+              es.outlet, s.region, s.category, es.published_at, es.title, coalesce(a.body_text, es.span) AS text
        FROM event_sources es JOIN sources s ON s.id = es.source_id LEFT JOIN articles a ON a.url = es.url
        WHERE es.event_id = $1
        ORDER BY es.outlet, es.published_at DESC NULLS LAST) newest
-     ORDER BY (text IS NOT NULL) DESC, published_at DESC NULLS LAST LIMIT $2`,
+     ORDER BY category IS NOT DISTINCT FROM 'social', (text IS NOT NULL) DESC, published_at DESC NULLS LAST LIMIT $2`,
     [eventId, MAX_REPORTS],
   );
   return {

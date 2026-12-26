@@ -7,7 +7,7 @@ import { geocodeHandler, loadGeoInput } from '../../src/jobs/geocode.js';
 import { dropAgedJobs, enqueue, enqueueGeocode, enqueueTriage, enqueueWrite, MAX_ATTEMPTS } from '../../src/jobs/queue.js';
 import { refillQueue } from '../../src/jobs/refill.js';
 import { JobRunner, type JobHandler, type RunnerOptions } from '../../src/jobs/runner.js';
-import { writeHandler } from '../../src/jobs/write.js';
+import { loadReports, writeHandler } from '../../src/jobs/write.js';
 import { log as rootLog, setLogLevel } from '../../src/log.js';
 import { seedSources } from '../../src/seed.js';
 import { triageHandler, type TriageEvent, type TriageResult } from '../../src/triage/jobs.js';
@@ -44,6 +44,7 @@ describe.skipIf(!dockerAvailable())('jobs against ParadeDB', () => {
       { name: 'Kyiv Independent', url: 'https://ua.example/rss', kind: 'rss', region: 'UA' },
       { name: 'Wire', url: 'https://w.example/rss', kind: 'rss', region: 'GLOBAL' },
       { name: 'EU desk', url: 'https://eu.example/rss', kind: 'rss', region: 'EU' },
+      { name: '#news', url: 'https://social.example/rss', kind: 'rss', region: 'GLOBAL', category: 'social' },
     ]);
   });
   afterAll(async () => {
@@ -233,6 +234,11 @@ describe.skipIf(!dockerAvailable())('jobs against ParadeDB', () => {
     await enqueueWrite(db, id, 4);
     await runner(h).runOnce();
     expect(await row(id)).toMatchObject({ title: 'Missiles hit Kharkiv', title_original: 'Ataque a Járkov' });
+  });
+
+  it('gives the writer posts on social media last', async () => {
+    const id = await event('Mines', [['#news', 'BREAKING mines', 'A post.'], ['Wire', 'Mines hit tanker', null], ['EU desk', 'Tanker hits mine', 'A report.']], { relevant: true });
+    expect((await loadReports(db, id))!.reports.map((r) => r.outlet)).toEqual(['EU desk', 'Wire', '#news']);
   });
 
   it('refills an empty queue with whatever recent events still miss, once', async () => {

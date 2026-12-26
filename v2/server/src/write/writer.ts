@@ -27,7 +27,7 @@ export interface Writer {
 
 const SYSTEM = `You are an editor on a world news desk. You get the reports several outlets filed about one event, in any language. Write in plain English, only from what the reports say.
 headline: one factual headline in sentence case, at most 14 words, naming the country or place when it is not obvious. No outlet names.
-summary: 1 to 3 short sentences: what happened, where, when, who, how many. Attribute claims and opinions to whoever made them. Do not repeat yourself or pad: if the reports hold no more than the headline, write one sentence.
+summary: 1 to 3 short sentences: what happened, where, when, who, how many. Attribute claims, denials and opinions to whoever made them, and to nobody else. "X rejected the claims; they are not independently verified" becomes "X rejected the claims, which are not independently verified", never "X said the claims are not verified". Do not repeat yourself or pad: if the reports hold no more than the headline, write one sentence.
 place: the most specific town, region or sea where it happened, one name, as English maps spell it, with its state for a town in the United States, Canada, India, Brazil, Mexico or Nigeria ("Springfield, Illinois"); null if the reports name none. A reporter's name or an outlet is not a place.
 country: the country where it happened, in English; null if it is not about one country.
 people: full names of the individuals the event is about, at most 4. Never reporters, titles without a name, or groups.
