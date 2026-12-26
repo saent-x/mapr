@@ -83,6 +83,8 @@ services:
   writer:
     # Build 13681 of the server tag, which is rebuilt daily. Without the zero budget the model now and
     # then thinks aloud until its answer is cut off, although each request turns thinking off.
+    # The server keeps up to 8 GiB of old prompts by default. No event needs them again, and they ran
+    # into the memory limit every 45 minutes.
     image: ghcr.io/ggml-org/llama.cpp:server@sha256:51eedc876589a6ac3f0d99b62aa37a538250801c3045e9fdf344cd3c3bdd63fe
     restart: unless-stopped
     user: "10001:10001"
@@ -91,6 +93,7 @@ services:
       --ctx-size 8192 --parallel 1 --threads 5
       --host 0.0.0.0 --port 8080 --no-webui
       --reasoning-budget 0
+      --cache-ram 0
     volumes:
       - /data/mapr/models:/models:ro
     mem_limit: 8g
