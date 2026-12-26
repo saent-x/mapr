@@ -150,8 +150,8 @@ function Reports({ e }: { e: MaprEvent }) {
           <h3>Named</h3>
           <div class="m-seg">
             {[...people, ...orgs].map((n) => (
-              <button key={n} type="button" class="m-chip" onClick={() => ask(n)}>
-                {n}
+              <button key={n} type="button" class="m-chip" title={n} onClick={() => ask(n)}>
+                <span class="m-chip__text">{n}</span>
               </button>
             ))}
           </div>
