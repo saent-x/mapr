@@ -174,9 +174,24 @@
 .m-chip.is-part span {
   color: var(--ink-2);
 }
+/* one tray, no border around each choice */
+.m-seg--fill {
+  padding: 2px;
+  gap: 2px;
+  border-radius: var(--radius-1);
+  background: var(--surface-sunk);
+}
 .m-seg--fill .m-chip {
   flex: 1 1 0;
   padding: 0;
+  border-color: transparent;
+  background: transparent;
+}
+.m-seg--fill .m-chip:hover:enabled:not([aria-pressed='true']) {
+  background: var(--surface);
+}
+.m-seg--fill .m-chip[aria-pressed='true'] {
+  background: var(--ink);
 }
 .m-tag {
   padding: 0 4px;
@@ -236,14 +251,9 @@
   padding: 3px 9px;
   flex: none;
   border-color: transparent;
-  border-left: 2px solid var(--line);
-  border-radius: 0;
   background: transparent;
   resize: none;
   field-sizing: content;
-}
-.m-input.is-note:not(:placeholder-shown) {
-  border-left-color: var(--ink);
 }
 :is(.m-input.is-title, .m-input.is-note):hover {
   border-color: var(--line);
@@ -636,9 +646,7 @@ a.m-report:hover strong {
 }
 .m-report q {
   margin-top: 4px;
-  padding-left: var(--space-2);
   display: block;
-  border-left: 2px solid var(--line);
   color: var(--ink-2);
   font: 400 13px/19px var(--sans);
 }
@@ -1012,7 +1020,8 @@ a.m-report:hover strong {
   outline-offset: -2px;
 }
 .m-menu > [aria-current] {
-  box-shadow: inset 2px 0 var(--ink);
+  text-decoration: underline 1px;
+  text-underline-offset: 4px;
 }
 .m-menu kbd {
   color: var(--ink-2);
