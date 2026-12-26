@@ -44,4 +44,7 @@ export const toCited = (e: DeskEvent & { sources?: EventSource[] }): Cited => ({
   last_seen: e.last_seen,
   source_count: e.source_count,
   sources: distinctSources(e.sources ?? [], 3),
+  lat: e.lat,
+  lon: e.lon,
+  geo_precision: e.geo_precision ?? null,
 });

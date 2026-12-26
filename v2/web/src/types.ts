@@ -66,6 +66,10 @@ export interface Cited {
   last_seen: string;
   source_count: number;
   sources: Array<Omit<EventSource, 'source_id'>>;
+  /** Where the map puts it. Missing on what was stored before 2026-12-26. */
+  lat?: number | null;
+  lon?: number | null;
+  geo_precision?: DeskEvent['geo_precision'];
 }
 
 /** GET /api/events */

@@ -1,0 +1,9 @@
+/* The desk's styles, in the order they build on each other. */
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
+@import './tokens.css';
+@import './base.css';
+@import './parts.css';
+@import './map.css';
+@import './desk.css';
+@import './pages.css';

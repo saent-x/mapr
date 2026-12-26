@@ -47,7 +47,7 @@ export async function eventPage(c: Ctx): Promise<Response> {
   ]);
   const headers = new Headers(page.headers);
   headers.delete('etag');
-  headers.set('cache-control', 'no-cache');
+  headers.set('cache-control', 'no-cache, no-transform');
   const res = new Response(page.body, { status: page.status, headers });
   if (!event) return res;
 

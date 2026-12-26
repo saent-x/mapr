@@ -1,64 +1,60 @@
-// Builds the desk page into dist/public: bundles src/client/main.ts (d3 + three.js) into app.js
-// and copies the page, styles, headers and Geist fonts. Nothing loads from another host: the
-// basemap (Natural Earth 1:110m land, coast and borders, public domain) is baked in as GeoJSON.
+// Builds the desk into dist/public: src/client/main.tsx and its styles and fonts become hashed files
+// under /assets, the page points at them, and the map's data goes to /geo. Nothing loads from
+// another host.
 import { build } from 'esbuild';
-import { copyFileSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { merge, mesh } from 'topojson-client';
+import { gzipSync } from 'node:zlib';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const src = join(root, 'src/client');
 const out = join(root, 'dist/public');
 const require = createRequire(import.meta.url);
 
-/** Land, coastline and internal borders at 1:110m, coordinates rounded to 0.01° (~1 km). Country shapes come from src/client/countries.json. */
-function basemap() {
-  const load = (f) => JSON.parse(readFileSync(require.resolve(`world-atlas/${f}`), 'utf8'));
-  const countries = load('countries-110m.json');
-  const round = (g) => JSON.parse(JSON.stringify(g, (_, v) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v)));
-  return {
-    borders: round({ type: 'Feature', properties: {}, geometry: mesh(countries, countries.objects.countries, (a, b) => a !== b) }),
-    coast: round({ type: 'Feature', properties: {}, geometry: mesh(countries, countries.objects.countries, (a, b) => a === b) }),
-    land: round({ type: 'Feature', properties: {}, geometry: merge(countries, countries.objects.countries.geometries) }),
-  };
-}
-
-const virtualBasemap = {
-  name: 'basemap',
-  setup(b) {
-    b.onResolve({ filter: /^virtual:basemap$/ }, () => ({ path: 'basemap', namespace: 'basemap' }));
-    b.onLoad({ filter: /.*/, namespace: 'basemap' }, () => ({ contents: JSON.stringify(basemap()), loader: 'json' }));
-  },
-};
-
 rmSync(out, { recursive: true, force: true });
-mkdirSync(join(out, 'fonts'), { recursive: true });
+cpSync(join(src, 'public'), out, { recursive: true });
+mkdirSync(join(out, 'geo'));
 
-await build({
-  entryPoints: [join(root, 'src/client/main.ts')],
-  outfile: join(out, 'app.js'),
+const { metafile } = await build({
+  entryPoints: [join(src, 'main.tsx')],
+  outdir: join(out, 'assets'),
+  entryNames: '[name]-[hash]',
+  assetNames: '[name]-[hash]',
+  loader: { '.woff2': 'file' },
+  tsconfig: join(src, 'tsconfig.json'),
   bundle: true,
   format: 'esm',
   target: 'es2022',
   minify: true,
-  sourcemap: false,
-  legalComments: 'eof',
-  plugins: [virtualBasemap],
+  legalComments: 'none',
+  metafile: true,
   logLevel: 'warning',
 });
 
-copyFileSync(join(root, 'src/client/index.html'), join(out, 'index.html'));
-copyFileSync(join(root, 'src/client/atlas.css'), join(out, 'atlas.css'));
-copyFileSync(join(root, 'src/client/_headers'), join(out, '_headers'));
-for (const [pkg, file] of [
-  ['@fontsource/geist-sans', 'geist-sans-latin-400-normal.woff2'],
-  ['@fontsource/geist-sans', 'geist-sans-latin-500-normal.woff2'],
-  ['@fontsource/geist-sans', 'geist-sans-latin-600-normal.woff2'],
-  ['@fontsource/geist-mono', 'geist-mono-latin-400-normal.woff2'],
-  ['@fontsource/geist-mono', 'geist-mono-latin-500-normal.woff2'],
-]) {
-  copyFileSync(join(dirname(require.resolve(`${pkg}/package.json`)), 'files', file), join(out, 'fonts', file));
-}
+const files = Object.keys(metafile.outputs).map((f) => `/${relative(out, join(process.cwd(), f))}`);
+const the = (test) => files.find((f) => test.test(f));
+const js = the(/main-\w+\.js$/);
+const css = the(/main-\w+\.css$/);
+const font = the(/geist-latin-wght-normal/);
+const tags = [
+  `<link rel="preload" href="${font}" as="font" type="font/woff2" crossorigin>`,
+  `<link rel="stylesheet" href="${css}">`,
+  `<script type="module" src="${js}"></script>`,
+];
+writeFileSync(join(out, 'index.html'), readFileSync(join(src, 'index.html'), 'utf8').replace('<!--assets-->', tags.join('\n')));
 
-for (const f of ['app.js']) console.log(`${f} ${(statSync(join(out, f)).size / 1024).toFixed(0)} KiB`);
+// Natural Earth countries (public domain), without the names and the merged land the desk does not read
+for (const detail of [110, 50]) {
+  const world = JSON.parse(readFileSync(require.resolve(`world-atlas/countries-${detail}m.json`), 'utf8'));
+  delete world.objects.land;
+  for (const g of world.objects.countries.geometries) delete g.properties;
+  writeFileSync(join(out, `geo/world-${detail}m.json`), JSON.stringify(world));
+}
+copyFileSync(join(src, 'geo/places.json'), join(out, 'geo/places.json'));
+
+for (const f of [js, css]) console.log(`${basename(f)} ${kib(statSync(join(out, f)).size)} (${kib(gzipSync(readFileSync(join(out, f))).length)} gzipped)`);
+function kib(n) {
+  return `${(n / 1024).toFixed(0)} KiB`;
+}
