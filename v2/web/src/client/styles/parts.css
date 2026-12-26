@@ -509,12 +509,6 @@
   margin-left: 3px;
   background: var(--signal);
   vertical-align: -2px;
-  animation: m-blink 1s steps(2) infinite;
-}
-@keyframes m-blink {
-  to {
-    opacity: 0;
-  }
 }
 .m-ref {
   margin-left: 3px;
@@ -966,23 +960,6 @@ a.m-report:hover strong {
 .m-live.is-live {
   background: var(--signal);
 }
-.m-live.is-live::after {
-  content: '';
-  position: absolute;
-  inset: -4px;
-  border-radius: var(--radius-full);
-  background: var(--signal-soft);
-  animation: m-pulse 2.4s ease-out infinite;
-}
-@keyframes m-pulse {
-  from {
-    transform: scale(0.6);
-  }
-  to {
-    transform: scale(1.8);
-    opacity: 0;
-  }
-}
 .m-badge {
   position: absolute;
   top: -4px;
@@ -1081,19 +1058,13 @@ a.m-report:hover strong {
 }
 .m-ghost i {
   height: 12px;
-  background: linear-gradient(90deg, var(--surface-sunk) 30%, var(--line) 50%, var(--surface-sunk) 70%) 100% 0 / 300% 100%;
-  animation: m-ghost 1.6s linear infinite;
+  background: var(--surface-sunk);
 }
 .m-ghost i:nth-child(3n) {
   width: 64%;
 }
 .m-ghost i:nth-child(3n + 2) {
   width: 86%;
-}
-@keyframes m-ghost {
-  to {
-    background-position: 0 0;
-  }
 }
 .m-empty {
   padding: var(--space-3) 0;
