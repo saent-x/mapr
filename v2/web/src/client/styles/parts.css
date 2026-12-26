@@ -1155,3 +1155,14 @@ a.m-report:hover strong {
     transform: translateY(6px);
   }
 }
+
+/* facts side by side: space keeps them apart, never a separator character */
+.m-facts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 12px;
+}
+div.m-facts {
+  display: flex;
+}

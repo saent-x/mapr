@@ -4,7 +4,7 @@ import { isSaved, toggleSaved } from '../account';
 import { ago, buckets, coord, HOUR, isSocial, ms, num, safeUrl, title, when } from '../format';
 import { countries, countryName, place } from '../geo';
 import { ask, closeEvent, detail, now, retryDetail, selected, spot, spots, toast } from '../state';
-import { Bars, copy, EventRow, Severity, whereIs } from './bits';
+import { Bars, copy, EventRow, Facts, Severity, whereIs } from './bits';
 import { IconButton } from './icons';
 import { Note } from './Note';
 
@@ -71,7 +71,7 @@ function Event({ e, full, related, failed }: { e: DeskEvent; full: MaprEvent | n
             {e.title_original}
           </p>
         )}
-        <div class="m-meta">{[whereIs(e), p.point && coord(p.point), e.category && title(e.category)].filter(Boolean).join(' · ')}</div>
+        <Facts class="m-meta" block items={[whereIs(e), p.point && coord(p.point), e.category && title(e.category)]} />
       </div>
       {kept && <Note key={e.id} id={e.id} title={e.title} />}
       {e.summary && <p dir="auto">{e.summary}</p>}

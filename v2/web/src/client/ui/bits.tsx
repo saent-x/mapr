@@ -15,6 +15,18 @@ export const whereIs = (e: DeskEvent | Cited) => placeName('regions' in e ? e : 
 
 export const eventHref = (id: number) => mapPath(id, route.value.page === 'map' ? route.value.q : '');
 
+/** Facts side by side, kept apart by space rather than separator characters. Empty ones are left out. */
+export function Facts({ items, block, class: cls }: { items: ComponentChildren[]; block?: boolean; class?: string }) {
+  const Tag = block ? 'div' : 'span';
+  return (
+    <Tag class={`m-facts${cls ? ` ${cls}` : ''}`}>
+      {items.filter((x) => x !== '' && x !== null && x !== undefined && x !== false).map((x, i) => (
+        <span key={i}>{x}</span>
+      ))}
+    </Tag>
+  );
+}
+
 /** An event as one row: headline, then place, sources and time. */
 export function EventRow({ e, n, current, time = 'last' }: { e: DeskEvent | Cited; n?: number; current?: boolean; time?: 'first' | 'last' }) {
   const where = whereIs(e);

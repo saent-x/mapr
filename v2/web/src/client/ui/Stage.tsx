@@ -11,7 +11,7 @@ import { route } from '../router';
 import * as s from '../state';
 import { AnswerPanel, narrowTo } from './Answer';
 import { Ask } from './Ask';
-import { Bars, Severity } from './bits';
+import { Bars, Facts, Severity } from './bits';
 import { Detail, SpotPanel } from './Detail';
 import { Feed } from './Feed';
 import { IconButton } from './icons';
@@ -255,9 +255,7 @@ function HoverCard() {
             {e.title}
           </p>
         ))}
-        <span class="m-meta">
-          {plural(mark.events.length, 'event')} · {plural(mark.weight, 'source')} · {when(Math.max(...mark.events.map((e) => ms(e.last_seen))), s.now.value)}
-        </span>
+        <Facts class="m-meta" items={[plural(mark.events.length, 'event'), plural(mark.weight, 'source'), when(Math.max(...mark.events.map((e) => ms(e.last_seen))), s.now.value)]} />
       </div>
     );
   }
@@ -280,10 +278,7 @@ function HoverCard() {
               {e.title}
             </p>
           ))}
-          <span class="m-meta">
-            {high ? `${num(high)} high · ` : ''}
-            {plural(here.reduce((n, e) => n + e.source_count, 0), 'source')}
-          </span>
+          <Facts class="m-meta" items={[high ? `${num(high)} high` : '', plural(here.reduce((n, e) => n + e.source_count, 0), 'source')]} />
         </>
       )}
     </div>

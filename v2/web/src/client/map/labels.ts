@@ -15,7 +15,7 @@ export interface Callout {
   /** Number(s) shown, as in the answer's list. */
   n: string;
   name: string;
-  meta: string;
+  meta: string[];
   title: string;
   severe: boolean;
   /** Draw the full card where it fits; otherwise only the numbered pin. */
@@ -150,10 +150,11 @@ export class Labels {
     if (!this.phone())
       for (const { call, x, y, m } of placed) {
         if (!call.card) continue;
-        const n = this.node(`card:${m.key}`, 'button', `m-callout${call.severe ? ' is-severe' : ''}`, m.key, `${call.name}|${call.meta}|${call.title}`, (el) => {
+        const n = this.node(`card:${m.key}`, 'button', `m-callout${call.severe ? ' is-severe' : ''}`, m.key, `${call.name}|${call.meta.join('|')}|${call.title}`, (el) => {
           const [strong, span, p] = [document.createElement('strong'), document.createElement('span'), document.createElement('p')];
           strong.textContent = call.name;
-          span.textContent = call.meta;
+          span.className = 'm-facts';
+          span.replaceChildren(...call.meta.map((t) => Object.assign(document.createElement('span'), { textContent: t })));
           p.textContent = call.title;
           p.dir = 'auto';
           el.replaceChildren(strong, span, p);

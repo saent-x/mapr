@@ -116,8 +116,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.m-callout span {
-  display: block;
+.m-callout > span {
+  display: flex;
   color: var(--ink-2);
   font: var(--type-data);
 }
