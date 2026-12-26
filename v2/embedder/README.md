@@ -20,7 +20,7 @@ I checked text-embeddings-inference (TEI) 1.9 (`ghcr.io/huggingface/text-embeddi
 1. **The bake-off measures exactly what is served.** It uses the same `mapr_embedder.encoder` code, the same prompts, truncation and normalisation, and the same image, so its quality, speed and RAM figures carry over to production.
 2. **The contract needs code either way.** TEI's API is `{"inputs": ...}` and returns a bare array. We need `{"texts"}` and `{"vectors", "model", "dims"}`, a hard 1024-dim guard and Matryoshka handling, so a shim would be needed anyway.
 3. **TEI's CPU path depends on the model files.** TEI on CPU uses Candle+MKL, or ONNX Runtime only when the repo ships ONNX weights (bge-m3 does; Harrier and Qwen3 do not). MKL's speed on AMD Zen 2 is a known weak spot. PyTorch's oneDNN path treats all four models the same way.
-4. **Small surface.** One process, one model, a micro-batcher that merges concurrent small requests (search queries) into batches of up to 32, and 12 torch threads.
+4. **Small surface.** One process, one model, and one piece of model work at a time, with search queries before everything that has not begun.
 
 The trade-off is that TEI may be faster or use less RAM for some models. If the winning model's throughput is not enough, benchmark TEI with it (see [Alternative: TEI](#alternative-tei)). The ingestor contract would only need a shim.
 
@@ -30,7 +30,7 @@ The trade-off is that TEI may be faster or use less RAM for some models. If the 
 |---|---|
 | `mapr_embedder/models.py` | candidate registry (repo ids, prompts, native dims, Matryoshka, licence) and the 1024-dim plan |
 | `mapr_embedder/encoder.py` | sentence-transformers wrapper: threads, max 512 tokens, prompts, truncation, L2 normalisation |
-| `mapr_embedder/server.py` | FastAPI app, micro-batcher, env config |
+| `mapr_embedder/server.py` | FastAPI app, the queue in front of the models, env config |
 | `mapr_embedder/geo/` | places: name recognition, the GeoNames gazetteer (`build.py`) and choosing one place per event (`resolve.py`) |
 | `Dockerfile` | image (Python 3.12, CPU torch); the service is `embedder` in `../deploy/stbrn-studios/compose.yml` |
 | `requirements*.txt` | pinned: `requirements.in` (top level), `requirements.txt` (full set), `requirements-torch-cpu.txt`, `requirements-dev.txt` |
@@ -144,7 +144,7 @@ curl -s 127.0.0.1:8788/geocode -H 'content-type: application/json' \
 
 - It listens on `127.0.0.1:8788` only. The other containers reach it as `http://embedder:8788`.
 - `/geocode` answers with one place per event. `hint` is the place in words, from something that has read the reports. When the gazetteer knows it, the texts are not read at all. Small towns and districts are only found through a hint with a country, because their names mean too many other things.
-- Settings (environment variables): `MODEL_ID`, `MODEL_REVISION`, `MAX_SEQ_LENGTH=512`, `BATCH_SIZE=32`, `MAX_TEXTS_PER_REQUEST=256`, `MAX_CHARS_PER_TEXT=8000`, `TORCH_THREADS=12`, `BATCH_WAIT_MS=5`, `MATRYOSHKA` (only for models not in the registry), `QUERY_PROMPT_NAME` / `DOC_PROMPT_NAME` (override the registry prompts), `NER_MODEL_ID`, `NER_SCRIPT_MODEL_ID`, `GAZETTEER_PATH`, `LOG_LEVEL`.
+- Settings (environment variables): `MODEL_ID`, `MODEL_REVISION`, `MAX_SEQ_LENGTH=512`, `BATCH_SIZE=4`, `MAX_TEXTS_PER_REQUEST=256`, `MAX_CHARS_PER_TEXT=8000`, `TORCH_THREADS=12`, `MATRYOSHKA` (only for models not in the registry), `QUERY_PROMPT_NAME` / `DOC_PROMPT_NAME` (override the registry prompts), `NER_MODEL_ID`, `NER_SCRIPT_MODEL_ID`, `GAZETTEER_PATH`, `LOG_LEVEL`.
 
 ## Switch models
 

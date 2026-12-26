@@ -1,10 +1,12 @@
 import asyncio
+import time
+from functools import partial
 
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from mapr_embedder.server import Batcher, Settings, create_app
+from mapr_embedder.server import Lane, Settings, create_app
 
 
 class FakeEncoder:
@@ -26,7 +28,7 @@ class FakeEncoder:
 def settings(**kw):
     base = dict(
         model_id="fake/model", revision=None, cache_dir="/tmp", max_seq_length=512, batch_size=4,
-        max_texts_per_request=8, max_chars_per_text=50, threads=1, batch_wait_ms=0,
+        max_texts_per_request=8, max_chars_per_text=50, threads=1,
         matryoshka=None, query_prompt_name=None, doc_prompt_name=None,
     )  # fmt: skip
     base.update(kw)
@@ -93,44 +95,51 @@ def test_model_load_failure_fails_startup():
         pass
 
 
-def test_batcher_coalesces_and_splits_results():
-    enc = FakeEncoder()
+def test_large_request_goes_in_pieces_in_order(client_and_encoder):
+    c, enc = client_and_encoder
+    texts = [f"t{i}" for i in range(7)]
+    assert len(c.post("/embed", json={"texts": texts}).json()["vectors"]) == 7
+    assert [call[0] for call in enc.calls[-2:]] == [texts[:4], texts[4:]]
+
+
+def test_lane_runs_one_call_at_a_time_and_urgent_ones_first():
+    done, running = [], []
+
+    def call(name):
+        assert not running
+        running.append(name)
+        time.sleep(0.02)
+        running.clear()
+        done.append(name)
+        return name
 
     async def go():
-        b = Batcher(enc, batch_size=4, wait_ms=20)
-        b.start()
-        res = await asyncio.gather(
-            b.submit(["a", "b"], "document"),
-            b.submit(["c"], "document"),
-            b.submit(["q"], "query"),
-            b.submit(["d", "e", "f", "g", "h"], "document"),
-        )
-        await b.stop()
-        return res
+        lane = Lane()
+        lane.start()
+        waiting = [asyncio.create_task(lane.run(partial(call, n))) for n in ("a", "b", "c")]
+        await asyncio.sleep(0.01)  # "a" has begun
+        gone = asyncio.create_task(lane.run(partial(call, "gone"), urgent=True))
+        search = asyncio.create_task(lane.run(partial(call, "search"), urgent=True))
+        await asyncio.sleep(0)
+        gone.cancel()
+        assert await search == "search"
+        assert await asyncio.gather(*waiting) == ["a", "b", "c"]
+        await lane.stop()
 
-    res = asyncio.run(go())
-    assert [r.shape[0] for r in res] == [2, 1, 1, 5]
-    # first two document requests shared one encode call; query never mixed with documents
-    assert (["a", "b", "c"], "document") in enc.calls
-    assert (["q"], "query") in enc.calls
-    assert all(kind == "query" or "q" not in texts for texts, kind in enc.calls)
+    asyncio.run(go())
+    assert done == ["a", "search", "b", "c"]
 
 
-def test_batcher_propagates_errors():
-    class Bad(FakeEncoder):
-        def encode(self, texts, input_type="document", batch_size=32):
-            raise ValueError("nope")
-
+def test_lane_passes_errors_on_and_carries_on():
     async def go():
-        b = Batcher(Bad(), batch_size=4, wait_ms=0)
-        b.start()
-        try:
-            await b.submit(["a"], "document")
-        finally:
-            await b.stop()
+        lane = Lane()
+        lane.start()
+        with pytest.raises(ZeroDivisionError):
+            await lane.run(lambda: 1 / 0)
+        assert await lane.run(lambda: 1) == 1
+        await lane.stop()
 
-    with pytest.raises(ValueError):
-        asyncio.run(go())
+    asyncio.run(go())
 
 
 def test_settings_from_env(monkeypatch):
